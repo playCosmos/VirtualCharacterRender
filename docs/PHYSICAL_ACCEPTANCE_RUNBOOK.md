@@ -39,7 +39,20 @@ Downloadable physical-test artifacts at this source:
   resulting artifact name and conclusion here once it completes; if it failed,
   re-dispatch before testing.
 
-If any artifact expires before a test session, regenerate it:
+**Local verified copies (2026-12-18):** both macOS artifacts were downloaded
+and checksum-verified against their sidecars at source `f533edab…` under
+`D:\Workspace\VCR-Artifacts\`:
+
+```text
+VCR-Artifacts/u1-p1-macos/macos.zip            (sha256 OK, source f533edab)
+VCR-Artifacts/u3-alpha-p11-macos/Alpha/macos.zip   (sha256 OK, source f533edab)
+VCR-Artifacts/u3-alpha-p11-macos/P11/macos.zip     (sha256 OK, source f533edab)
+```
+
+The macOS physical test can therefore proceed from the local copies even after
+the GitHub artifacts expire; keep this directory until acceptance is recorded.
+Re-download or re-dispatch only if the local copies are lost or a newer source
+must be tested:
 
 ```powershell
 # Windows P1 IL2CPP (webcam kit Player)
@@ -133,5 +146,15 @@ output + click-through reversal + recovery, OBS alpha capture at 720p60/1080p60
 2. Flip PRs #44 → #45 → #46 from Draft to ready for review **in stack order**;
    each merge must keep the next PR's diff coherent (sync lower heads into
    upper ones when they advance).
+
+   Verified 2026-12-18 on the integrated head: a dry-run `git merge-tree` of
+   the U1 tip into the U2 branch is **conflict-free**, and the only historical
+   stack conflict (U3 ↔ U1 in `P1WorkspaceLayoutValidation.cs`) is already
+   resolved inside PR #46's head. The safe sequence is therefore: merge #44,
+   retarget and merge #45 into `main`, then retarget and merge #46 — or, since
+   #46's head subsumes both lower stages, retarget #46 to `main` and merge it
+   alone after the lower PRs are confirmed contained. Do not force-push a
+   rewritten stack history over these branches without re-running the full CI
+   chain on the rewritten heads.
 3. Only then evaluate `main` promotion per the README development baseline;
    signing/notarization and commercial release gates (#28/#29) remain separate.
