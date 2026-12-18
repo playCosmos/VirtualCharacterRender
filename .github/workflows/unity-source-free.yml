@@ -152,17 +152,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Archive EditMode test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: vcr-editmode-tests-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            Builds/Validation/editmode-tests/
-            unity/Builds/Validation/editmode-tests/
-          if-no-files-found: warn
-          retention-days: 30
-
       - name: Generate and validate P1 UI Toolkit workspace
         if: (github.ref == 'refs/heads/feature/obs-ui-u1-layout-contract-20261026' || github.ref == 'refs/heads/feature/u2-model-session-bootstrap-20261119' || github.ref == 'refs/heads/feature/u3-toolkit-only-retirement-20261119')
         # Unity can occasionally stall on its second batch-mode invocation.
