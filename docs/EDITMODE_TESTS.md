@@ -10,13 +10,24 @@ validation chain, native Player smokes and physical hardware acceptance.
 - `unity/Assets/VCR/Tests/EditMode/` holds EditMode tests in the
   `VCR.Tests.EditMode` assembly (Editor-only platform constraint,
   `UNITY_INCLUDE_TESTS` define constraint).
+- The same assembly contains its batch entry point
+  `VCR.Tests.Editor.EditModeTestBatch.RunAndExit`, which executes the suite
+  through `UnityEditor.TestTools.TestRunner.Api.TestRunnerApi` and exits
+  0/1 like every other batch validation in this repository.
 - The assembly references only public runtime contracts:
   `VCR.Runtime.Core`, `VCR.Runtime.Application`, `VCR.Runtime.Scene` plus
   `UnityEngine.TestRunner` / `UnityEditor.TestRunner`.
-- `com.unity.test-framework` 1.4.6 is already resolved inside the pinned
-  `packages-lock.json` graph; adding tests does **not** change
-  `manifest.json` or require a lock regeneration. Do not add new package
-  dependencies for test convenience without an ADR-level review.
+- `com.unity.test-framework` resolves to **1.6.0 as a Unity 6000.3.25f1
+  builtin** inside the pinned `packages-lock.json` graph; adding tests does
+  **not** change `manifest.json` or require a lock regeneration. Do not add
+  new package dependencies for test convenience without an ADR-level review.
+  Note: opening the project with a newer editor (for example 6000.6.x) can
+  re-resolve it to a different builtin version locally; CI on the pinned
+  editor is authoritative, and the batch entry point's API usage was verified
+  against the test-framework 1.6 documentation surface.
+- Namespace pitfall: inside `VCR.Tests.*`, bare `Application`/`Environment`
+  resolve to sibling VCR namespaces, not UnityEngine types — qualify them
+  (`UnityEngine.Application.dataPath`).
 
 ## Current coverage
 
@@ -34,20 +45,28 @@ interface shapes.
 
 ## How CI runs them
 
-`.github/workflows/unity-source-free.yml` runs `game-ci/unity-test-runner@v4`
-in EditMode after the P0–P13 source-free PASS and before P1 workspace
-generation, on every trigger of that workflow (pinned Unity 6000.3.25f1,
-Windows Mono image). Code coverage stays at the action default because
-`coverageEnabled: false` is currently broken upstream
-(game-ci/unity-test-runner#347: the emitted `--no-coverageEnabled` argument
-is rejected by the strict game-ci/cli parser before Unity starts); revisit
-when that issue resolves. Test results are archived as the
-`vcr-editmode-tests-<run>-<attempt>` artifact with a 30-day retention,
-matching the source-free evidence pattern.
+`.github/workflows/unity-source-free.yml` runs the suite through a second
+`game-ci/unity-builder@v4` invocation (`buildMethod:
+VCR.Tests.Editor.EditModeTestBatch.RunAndExit`) after the P0–P13 source-free
+PASS and before P1 workspace generation, on every trigger of that workflow
+(pinned Unity 6000.3.25f1, Windows Mono image).
 
-A failing test fails the workflow before any Player build starts. Hosted test
-success is **S-level evidence only**: it never substitutes for native Player
-smokes (N) or physical hardware sessions (G/R).
+The builder path is deliberate: `game-ci/unity-test-runner@v4` fails its
+file-based Unity Personal license activation with "Code 400 TimeStamp
+validation failed" (game-ci/unity-test-runner#336, open) while the builder's
+randomized machine-ID activation succeeds on the same secret in the same run.
+The batch entry point mirrors `P13BatchValidation`: it writes
+`Builds/Validation/editmode-tests.json` (counts, first failure) plus
+best-effort NUnit XML `editmode-tests.xml`, then exits 0/1. Execution uses the
+documented EditMode-only `runSynchronously` mode — `Execute()` returns only
+after every discovered test has finished — so no in-batch watchdog is needed;
+the CI step timeout (25 min) remains the outer backstop against a stalled run.
+
+Results are archived as the `vcr-editmode-tests-<run>-<attempt>` artifact with
+a 30-day retention, matching the source-free evidence pattern. A failing test
+fails the workflow before any Player build starts. Hosted test success is
+**S-level evidence only**: it never substitutes for native Player smokes (N)
+or physical hardware sessions (G/R).
 
 ## Conventions
 
@@ -63,6 +82,10 @@ smokes (N) or physical hardware sessions (G/R).
 6. Every new test must link to a reproducible failure, demonstrated risk or
    contractual requirement (quality policy #1 in
    `COMMERCIAL_READINESS_PLAN.md`); no speculative coverage.
+7. Keep fixtures plain NUnit: the batch entry point runs EditMode with
+   documented `runSynchronously` semantics, which filter out multi-frame
+   `[UnityTest]` / `[UnitySetUp]` scaffolding. If such tests are ever needed,
+   switch `EditModeTestBatch` to an asynchronous pump mode in the same change.
 
 ## Running locally
 

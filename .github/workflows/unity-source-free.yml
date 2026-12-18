@@ -116,18 +116,17 @@ jobs:
           echo "P0-P13 Editor validation: PASS before P1 workspace generation for $GITHUB_SHA"
 
       # EditMode regression tests are the repository's first NUnit layer.
-      # They run on every source-free validation trigger with a warm Unity
-      # Library. coverageEnabled is intentionally left at its default (true):
-      # game-ci/unity-test-runner#347 shows `coverageEnabled: false` pushes
-      # --no-coverageEnabled, which the current game-ci/cli yargs setup
-      # (negation-prefix:false + strict) rejects as an unknown argument and
-      # exits before Unity starts. Revisit when that issue is resolved; if
-      # -enableCodeCoverage misbehaves on 6000.3 without the code-coverage
-      # package, prefer a pinned cliVersion or the in-batch TestRunner API
-      # over re-adding the broken input.
+      # They run through unity-builder@v4 — the license activation path proven
+      # in this workflow — because game-ci/unity-test-runner#336 shows its
+      # file-based Unity Personal activation fails with "Code 400 TimeStamp
+      # validation failed" while the builder's randomized machine-ID
+      # activation succeeds on the same secret. VCR.Tests.Editor.
+      # EditModeTestBatch.RunAndExit executes the suite through TestRunnerApi,
+      # writes Builds/Validation/editmode-tests.json (+ NUnit XML) and exits
+      # 0/1 exactly like every other batch validation here.
       - name: Run EditMode regression tests (VCR.Tests.EditMode)
         timeout-minutes: 25
-        uses: game-ci/unity-test-runner@v4
+        uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -135,9 +134,23 @@ jobs:
         with:
           projectPath: unity
           unityVersion: 6000.3.25f1
+          targetPlatform: StandaloneWindows64
+          buildMethod: VCR.Tests.Editor.EditModeTestBatch.RunAndExit
           customImage: unityci/editor:6000.3.25f1-windows-mono-3
-          testMode: EditMode
-          artifactsPath: Builds/Validation/editmode-tests
+          manualExit: true
+          versioning: None
+          allowDirtyBuild: true
+
+      - name: Archive EditMode test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcr-editmode-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            Builds/Validation/editmode-tests.json
+            Builds/Validation/editmode-tests.xml
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Archive EditMode test evidence
         if: always()
