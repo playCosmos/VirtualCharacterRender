@@ -1,6 +1,6 @@
 # VirtualCharacterRender
 
-> **Branch model:** `main` is the promoted baseline for the current alpha. Active P0-P13 development is integrated on `develop`. Historical `checkpoint/*` branches are not active product baselines.
+> **Branch model:** `main` is the promoted baseline for the current alpha. Active OBS-style UI rebuild work is integrated on stacked feature PRs — #44 U1 workspace shell, #45 U2 model session (base: U1), #46 U3 legacy uGUI retirement (base: U2). Historical `checkpoint/*` branches are not active product baselines.
 
 VirtualCharacterRender is a cross-platform real-time 3D virtual-character rendering, basic motion-capture, dynamic-environment, event, and broadcast-overlay project for Windows and macOS.
 
@@ -128,10 +128,10 @@ The source implementation has progressed through the P11 Application UI and P12 
 
 ## Development baseline
 
-- `develop` is the canonical active integration branch for the current P0-P13 source implementation.
-- `checkpoint/p*-source-implementation` branches are historical phase references only; new product work must not branch from an older checkpoint when `develop` already contains it.
-- short-lived `feature/*` and `fix/*` branches merge or fast-forward into `develop`; they are not independent product baselines.
-- `main` remains the promoted/stable baseline until the pinned Unity Editor has generated and committed `Packages/packages-lock.json` and `ProjectSettings/ProjectSettings.asset`, the strict repository reproducibility gate passes, and the latest P13 source-free Unity validation chain passes.
+- `main` is the promoted/stable baseline. It carries the Windows IL2CPP backend default, the M1–M3 commercial readiness stack and the U0 workspace specification; the pinned reproducibility evidence (`Packages/packages-lock.json`, `ProjectSettings/ProjectSettings.asset`) is committed and validated by CI.
+- Active product work lands on stacked feature PRs toward `main`: #44 (U1 OBS-style UI Toolkit workspace), #45 (U2 UI-independent model session; base U1) and #46 (U3 legacy uGUI retirement; base U2). Keep each PR's diff coherent with its stage, and sync a lower stack head into the upper ones when it advances.
+- `develop` remains the alpha binary build trigger branch used by `.github/workflows/build-alpha-binaries.yml`; it has not received product commits since 2026-10-22 and is no longer the day-to-day integration branch.
+- short-lived `feature/*` and `fix/*` branches merge or fast-forward into their stacked PR head; they are not independent product baselines.
 - deferred physical-device/platform evidence remains explicitly deferred; it must not be inferred from source-free validation.
 
 ## Status
