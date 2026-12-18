@@ -34,23 +34,27 @@ Downloadable physical-test artifacts at this source:
   **Expires 2026-12-25.**
 - `u3-macos-players-50235882063-1` — independent Alpha + P11 macOS Mono
   Player pair with source/SHA sidecars. **Expires 2026-12-25.**
-- Windows webcam-kit IL2CPP Player: dispatched as run `50244602581`
-  (`u1-p1-windows-il2cpp.yml`, manual dispatch at this head). Record the
-  resulting artifact name and conclusion here once it completes; if it failed,
-  re-dispatch before testing.
+- Windows webcam-kit IL2CPP Player: **completed successfully** as run
+  `50244602581` (`u1-p1-windows-il2cpp.yml`, manual dispatch at this head);
+  artifact `u1-p1-windows-il2cpp-50244602581-1`. Build evidence confirms
+  `scene=P1/U1 backend=IL2CPP build_options=None unity=6000.3.25f1` with
+  source SHA `f533edab…` and archive SHA-256 recorded in the sidecars.
 
-**Local verified copies (2026-12-18):** both macOS artifacts were downloaded
-and checksum-verified against their sidecars at source `f533edab…` under
-`D:\Workspace\VCR-Artifacts\`:
+**Local verified copies (2026-12-18):** all three physical-test artifacts were
+downloaded and checksum-verified against their sidecars at source `f533edab…`
+under `D:\Workspace\VCR-Artifacts\`:
 
 ```text
-VCR-Artifacts/u1-p1-macos/macos.zip            (sha256 OK, source f533edab)
-VCR-Artifacts/u3-alpha-p11-macos/Alpha/macos.zip   (sha256 OK, source f533edab)
-VCR-Artifacts/u3-alpha-p11-macos/P11/macos.zip     (sha256 OK, source f533edab)
+VCR-Artifacts/u1-p1-macos/macos.zip                    (sha256 OK, source f533edab)
+VCR-Artifacts/u3-alpha-p11-macos/Alpha/macos.zip       (sha256 OK, source f533edab)
+VCR-Artifacts/u3-alpha-p11-macos/P11/macos.zip         (sha256 OK, source f533edab)
+VCR-Artifacts/u1-p1-windows-il2cpp/p1-il2cpp-artifacts/windows.zip
+                                                        (sha256 OK, source f533edab;
+                                                         webcam-kit Player + payload manifest)
 ```
 
-The macOS physical test can therefore proceed from the local copies even after
-the GitHub artifacts expire; keep this directory until acceptance is recorded.
+The physical tests can therefore proceed from the local copies even after the
+GitHub artifacts expire; keep this directory until acceptance is recorded.
 Re-download or re-dispatch only if the local copies are lost or a newer source
 must be tested:
 
@@ -73,6 +77,10 @@ Follow `docs/validation/windows-webcam-physical-test.md` end to end. Summary:
 3. Download the exact-source IL2CPP artifact with the run ID and expected
    source SHA recorded in section 0; the helper verifies ZIP checksum, payload
    manifest and source identity. Do not reuse a stale SHA with a new artifact.
+   When running on the PC that already holds the verified local copy
+   (`D:\Workspace\VCR-Artifacts\u1-p1-windows-il2cpp\p1-il2cpp-artifacts`,
+   run `50244602581`, source `f533edab…`), point the harness at that directory
+   instead of re-downloading; its sidecars carry the same provenance.
 4. Run `tools/run-p1-windows-webcam-validation.ps1` (pass `-CameraName` when
    several cameras exist). Requirements: Windows camera privacy permission for
    desktop apps, no other app holding the camera, one test participant in view,
