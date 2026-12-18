@@ -181,6 +181,58 @@ namespace VCR.Editor.P1
                 Check(!PlayerPrefs.HasKey("VCR.UI.Workspace.Dock.futurePanel.v1"),
                     "unknown panel IDs must be ignored, not persisted");
 
+                // v2 binds parallel arrays by stable panel ID, so a catalog
+                // reorder must preserve each panel's dock and order.
+                BuildLegacySnapshot(directory, legacyDirectory, 555f, PanelIds.Length, 2,
+                    mirror =>
+                    {
+                        Array.Reverse(mirror.panelIds);
+                        Array.Reverse(mirror.docks);
+                        Array.Reverse(mirror.orders);
+                    });
+                ApplySentinel();
+                Check(InvokeBool(load, legacyDirectory),
+                    "v2 snapshots must load after panel catalog reordering");
+                Check(PlayerPrefs.GetString(
+                          "VCR.UI.Workspace.Dock.scenes.v1", "") == "left" &&
+                      PlayerPrefs.GetString(
+                          "VCR.UI.Workspace.Dock.tracking.v1", "") == "bottom" &&
+                      PlayerPrefs.GetString(
+                          "VCR.UI.Workspace.Dock.materials.v1", "") == "right" &&
+                      PlayerPrefs.GetInt(
+                          "VCR.UI.Workspace.Order.materials.v1", -1) == 7,
+                    "reordered v2 entries must remain attached to their panel IDs");
+
+                // Remove a middle panel from the newer ID catalog. Its stale
+                // preference must be deleted without shifting later panels.
+                BuildLegacySnapshot(directory, legacyDirectory, 556f, PanelIds.Length, 2,
+                    mirror =>
+                    {
+                        var removedIndex = Array.IndexOf(mirror.panelIds, "tracking");
+                        if (removedIndex < 0)
+                            throw new InvalidOperationException(
+                                "Expected tracking panel in the default v2 catalog.");
+                        var ids = new List<string>(mirror.panelIds);
+                        var docks = new List<string>(mirror.docks);
+                        var orders = new List<int>(mirror.orders);
+                        ids.RemoveAt(removedIndex);
+                        docks.RemoveAt(removedIndex);
+                        orders.RemoveAt(removedIndex);
+                        mirror.panelIds = ids.ToArray();
+                        mirror.docks = docks.ToArray();
+                        mirror.orders = orders.ToArray();
+                    });
+                PlayerPrefs.SetString("VCR.UI.Workspace.Dock.tracking.v1", "left");
+                ApplySentinel();
+                Check(InvokeBool(load, legacyDirectory),
+                    "v2 snapshots must load when a panel was removed");
+                Check(!PlayerPrefs.HasKey("VCR.UI.Workspace.Dock.tracking.v1") &&
+                      PlayerPrefs.GetString(
+                          "VCR.UI.Workspace.Dock.materials.v1", "") == "right" &&
+                      PlayerPrefs.GetInt(
+                          "VCR.UI.Workspace.Order.materials.v1", -1) == 7,
+                    "removed v2 panel state must clear without shifting surviving panel state");
+
                 // Persisted dimensions are clamped into their supported ranges.
                 BuildLegacySnapshot(directory, legacyDirectory, 9999f, PanelIds.Length, 2,
                     mirror =>
@@ -287,8 +339,6 @@ namespace VCR.Editor.P1
                     "tracking editors must reject Save after direct provider setting changes");
                 Check(TrackingStateTransitionsInvalidateOpenEditors(),
                     "successful tracking Toggle and Recover must invalidate previous editor drafts");
-                Check(LegacyRestoreSkipsDestroyedRefresh(),
-                    "legacy character restore must not refresh a destroyed controller");
                 Check(ContinuationStopsBeforeUi(shellSource, "LoadCharacterAsync") &&
                       ContinuationStopsBeforeUi(shellSource, "ReloadCharacterAsync"),
                     "character load continuation must stop before UI writes when the shell is destroyed");
@@ -596,8 +646,6 @@ namespace VCR.Editor.P1
         {
             var shell = File.ReadAllText(Path.Combine(Application.dataPath,
                 "VCR/Runtime/UI/WorkspaceToolkitShell.cs"));
-            var legacy = File.ReadAllText(Path.Combine(Application.dataPath,
-                "VCR/Runtime/UI/ApplicationUiController.NativeSettings.cs"));
             var register = shell.IndexOf("Add(0, 204,", StringComparison.Ordinal);
             var restore = shell.IndexOf("Add(0, 207,", StringComparison.Ordinal);
             if (register < 0 || restore < 0 || restore < register) return false;
@@ -607,12 +655,87 @@ namespace VCR.Editor.P1
             if (!restoreLabel.Contains("Restore render defaults")) return false;
             if (!shell.Contains("if (action == 204)")) return false;
             if (!shell.Contains("action != 207")) return false;
-            // Native Settings has one visible Reload action (legacy 204).
-            // Internal U1 action 206 remains supported by the fallback.
+            // The one visible native Reload routes to the guarded config
+            // reload (206), distinct from the Restore Defaults action.
             if (shell.Contains("Add(0, 206,")) return false;
-            return legacy.Contains("AddNativeAction(0, 204") &&
-                   legacy.Contains("ShowProfileLoadUnavailable");
-        }
+            if (!shell.Contains("ApplyWorkspaceConfigurationActionWithNativeFeedback(206);") ||
+                !shell.Contains("_workspaceNativeSettings.PumpMessages();")) return false;
+
+            // U1 action-coverage checks ported through the uGUI retirement:
+            // section-scoped registration labels, pump dispatch, guarded
+            // configuration routing and native bridge/AppKit plumbing. The
+            // legacy uGUI controller partial reads were dropped together with
+            // its retired sources (u3.2).
+            var configuration = File.ReadAllText(Path.Combine(Application.dataPath,
+                "VCR/Runtime/UI/WorkspaceToolkitShell.Configuration.cs"));
+            var bridge = File.ReadAllText(Path.Combine(Application.dataPath,
+                "VCR/Runtime/UI/DesktopNativeSettingsWindow.cs"));
+            var appKit = File.ReadAllText(Path.GetFullPath(Path.Combine(Application.dataPath,
+                "../../native/macos/VcrSettingsWindow.mm")));
+            var openAt = shell.IndexOf("private void OpenWorkspaceNativeSettings()",
+                StringComparison.Ordinal);
+            var pumpAt = shell.IndexOf("private void PumpWorkspaceNativeSettings()",
+                StringComparison.Ordinal);
+            var pumpEnd = shell.IndexOf("private string GetWorkspaceOverlayStatus()",
+                pumpAt, StringComparison.Ordinal);
+            if (openAt < 0 || pumpAt <= openAt || pumpEnd <= pumpAt)
+                return false;
+            var registration = shell.Substring(openAt, pumpAt - openAt);
+            var pump = shell.Substring(pumpAt, pumpEnd - pumpAt);
+
+            // U1 native controls dispatch through the same runtime services;
+            // 206 remains a fallback-only reload implementation and 207 is
+            // U1-only defaults.
+            var u1Actions = new[]
+            {
+                new[] { "200", "Apply render scale" },
+                new[] { "201", "Apply FPS" },
+                new[] { "202", "Toggle VSync" },
+                new[] { "203", "Toggle background execution" },
+                new[] { "204", "Reload saved configuration" },
+                new[] { "205", "Save runtime configuration" },
+                new[] { "207", "Restore render defaults" }
+            };
+            foreach (var action in u1Actions)
+            {
+                var at = registration.IndexOf("Add(0, " + action[0] + ",",
+                    StringComparison.Ordinal);
+                if (at < 0) return false;
+                var control = registration.Substring(at,
+                    Math.Min(220, registration.Length - at));
+                if (!control.Contains(action[1])) return false;
+            }
+
+            if (!pump.Contains("if (action == 200)") ||
+                !pump.Contains("else if (action == 201)") ||
+                !pump.Contains("else if (action == 202)") ||
+                !pump.Contains("else if (action == 203)") ||
+                !pump.Contains("settings.RenderScale = scale;") ||
+                !pump.Contains("settings.TargetFrameRate = fps;") ||
+                !pump.Contains("settings.UseVSync = !settings.UseVSync;") ||
+                !pump.Contains("settings.RunInBackground = !settings.RunInBackground;") ||
+                !pump.Contains("settings.RenderScale = 1f;") ||
+                !pump.Contains("settings.TargetFrameRate = 60;") ||
+                !pump.Contains("settings.UseVSync = false;") ||
+                !pump.Contains("ApplyWorkspaceConfigurationActionWithNativeFeedback(206);") ||
+                !configuration.Contains("if (action == 205)") ||
+                !configuration.Contains("bootstrap.SaveConfiguration(") ||
+                !configuration.Contains("if (action == 206)") ||
+                !configuration.Contains("bootstrap.ReloadSavedConfiguration(") ||
+                !configuration.Contains("ApplyWorkspaceConfigurationAction(205)") ||
+                !configuration.Contains("ApplyWorkspaceConfigurationAction(206)") ||
+                registration.Contains("Add(0, 206,") ||
+                !bridge.Contains("var id = unchecked((int)((long)wParam & 0xffff));") ||
+                !bridge.Contains("id == 0 ? IntPtr.Zero : new IntPtr(id)") ||
+                !bridge.Contains("owner.events.Enqueue(id);") ||
+                !bridge.Contains("MacAddControl(category, id,") ||
+                !bridge.Contains("return MacPollAction();") ||
+                !appKit.Contains("button.tag = ident;") ||
+                !appKit.Contains("const int button = (int)[sender tag];") ||
+                !appKit.Contains("actions.push_back(button);"))
+                return false;
+
+            return true;        }
         private static bool SettingsConfirmationLifecycle()
         {
             var shellSource = File.ReadAllText(Path.Combine(Application.dataPath,
@@ -726,6 +849,9 @@ namespace VCR.Editor.P1
                    native.Contains("new HashSet<string>(StringComparer.OrdinalIgnoreCase)") &&
                    native.Contains("GetWorkspaceTrackingDisplayedValue(setting)") &&
                    toolkit.Contains("GetWorkspaceTrackingDisplayedValue(setting)") &&
+                   toolkit.Contains("field.textEdition.placeholder = setting.Placeholder;") &&
+                   toolkit.Contains("field.textEdition.hidePlaceholderOnFocus = true;") &&
+                   toolkit.Contains("new Label(setting.HelpText)") &&
                    toolkit.Contains("new Dictionary<string, TextField>(StringComparer.OrdinalIgnoreCase)") &&
                    !native.Contains("PlayerPrefs.GetString(") &&
                    !toolkit.Contains("PlayerPrefs.GetString(");
@@ -4075,8 +4201,6 @@ namespace VCR.Editor.P1
                     "VCR/Runtime/Application/ApplicationRuntimeBootstrap.cs"));
                 var u1 = File.ReadAllText(Path.Combine(Application.dataPath,
                     "VCR/Runtime/UI/WorkspaceToolkitShell.cs"));
-                var legacy = File.ReadAllText(Path.Combine(Application.dataPath,
-                    "VCR/Runtime/UI/ApplicationUiController.cs"));
                 var scene = File.ReadAllText(Path.Combine(Application.dataPath,
                     "VCR/Runtime/Scene/SingleCharacterSceneRuntime.cs"));
                 return bootstrap.Contains("await TryRestoreRememberedModelAsync()") &&
@@ -4084,9 +4208,7 @@ namespace VCR.Editor.P1
                        bootstrap.Contains("TryRecoverOptionalModelFailure()") &&
                        scene.Contains("TryRecoverFailedOptionalCharacterLoad()") &&
                        u1.Contains("ModelSessionController.RememberSuccessfulManualLoad(path)") &&
-                       u1.Contains("ModelSessionController.ForgetOnExplicitUnload()") &&
-                       legacy.Contains("ModelSessionController.RememberSuccessfulManualLoad(path)") &&
-                       legacy.Contains("ModelSessionController.ForgetOnExplicitUnload()");
+                       u1.Contains("ModelSessionController.ForgetOnExplicitUnload()");
             }
             finally
             {
@@ -4992,22 +5114,6 @@ namespace VCR.Editor.P1
             }
         }
 
-        private static bool LegacyRestoreSkipsDestroyedRefresh()
-        {
-            var source = File.ReadAllText(Path.Combine(
-                Application.dataPath, "VCR/Runtime/UI/ApplicationUiController.cs"));
-            var at = source.IndexOf("Previous character restored.", StringComparison.Ordinal);
-            if (at < 0) return false;
-            var load = source.IndexOf("Loading character...", at, StringComparison.Ordinal);
-            var reload = source.IndexOf("Reloading character...", at, StringComparison.Ordinal);
-            if (load < 0 || reload < 0) return false;
-            if (!HasLiveRefreshAfter(source, load, "LoadCharacterAsync") ||
-                !HasLiveRefreshAfter(source, reload, "ReloadCharacterAsync")) return false;
-            var refresh = source.IndexOf("RefreshAll();", at, StringComparison.Ordinal);
-            if (refresh < 0) return false;
-            var guard = source.LastIndexOf("this != null", refresh, StringComparison.Ordinal);
-            return guard > at && refresh - guard < 400;
-        }
         private static bool ContinuationStopsBeforeUi(string source, string awaitCall)
         {
             var awaitAt = source.IndexOf("await sceneRuntime." + awaitCall, StringComparison.Ordinal);
