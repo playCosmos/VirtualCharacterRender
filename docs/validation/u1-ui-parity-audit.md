@@ -2,8 +2,8 @@
 
 Repository: playCosmos/VirtualCharacterRender
 PR: #44, Draft / unmerged
-Baseline before current follow-up: 034a2bdfd3d9ac140cbfcaa786821467b535dc1f (2026-11-14 KST).
-The latest code follow-up fixes fallback Settings confirmation revocation on focus changes and other controls. Source-matched Unity, Windows, macOS and repository validation passed on `12c9cfde`; physical acceptance remains open.
+Latest code SHA: `417936b2a004c45c72c4138523e50660f971c9ae` (2026-11-27 KST).
+This follow-up extends `P1EventRulesPersistenceValidation` through real normalized-event dispatch. Repository Push/PR validation and Unity P0–P13, P1 workspace generation, Windows Player startup/quit/config restore, hosted Windows visible-window GUI observation, manually dispatched Windows IL2CPP startup/GUI, and same-SHA macOS Player/native shutdown runs passed. The first macOS attempt was cancelled at GitHub's 2h30 job limit after Unity Editor startup/import stopped producing logs; no code assertion failure was reported. A same-SHA retry completed successfully. Hosted GUI workflows still mark broader interactive acceptance unverified. Earlier source changes restore fallback Tracking hints and test Settings actions 200–207 plus v2 layout reorder/removal. Physical acceptance remains open.
 
 ## Evidence hierarchy
 
@@ -11,30 +11,54 @@ The latest code follow-up fixes fallback Settings confirmation revocation on foc
 - Automated: a test on the same source SHA exercises an actual runtime operation or a documented static contract; distinguish the two in the table.
 - Physical: operator-controlled Windows/macOS GUI, Korean IME, real VRM/tracker/OBS and soak results. Never inherit this from hosted CI.
 - Blocked: the evidence requires a physical setup or an explicit product decision.
+- Status labels: Complete means the scoped contract has source and automated evidence; Partial means some execution or physical evidence is still missing; Missing means no corresponding path; Regression means behavior is worse than legacy; Intentional means U1-only behavior is documented and accepted as a difference.
 
 ## Source-linked feature parity inventory
 
-| User operation | Legacy entry or action | U1 entry or action | State/storage and evidence | Current result | Risk |
-|---|---|---|---|---|---|
-| Reload saved runtime config | ApplicationUiController.NativeSettings, 204 → ShowProfileLoadUnavailable → ReloadSavedConfiguration | WorkspaceToolkitShell, 204 → ApplyWorkspaceConfigurationAction(206); fallback Reload config invokes 206 | ApplicationRuntimeBootstrap owns config file, backup and suppression | Implemented; direct reload path confirmed; U1 adds 15-second two-click safeguard not present in legacy | P0 |
-| Save current runtime config | Native 205 → SaveConfiguration | Native 205 / fallback Save config | ApplicationRuntimeBootstrap.SaveConfiguration; protected recovery needs second click | Implemented; not a physical durability approval | P0 |
-| Render defaults | No legacy native action | Native 207 | Sets scale 1, FPS 60 and VSync off; leaves background execution preference unchanged | U1-only action, intentionally distinct from 204 | P1 |
-| Render scale / FPS | Legacy native 200/201 | U1 native 200/201 and fallback Apply | SingleCharacterSceneRuntime; scale 0.5–2, FPS 30–120 | Code paths identified; compare actual readback and validation on both platforms | P1 |
-| VSync / background | Legacy 202/203 | U1 native 202/203 and fallback toggles | Runtime render settings and Unity background state | Code paths identified; real background behavior not physically tested | P1 |
-| VRM path / load / reload / unload | Legacy native 300–303, ApplicationUiController | U1 native 300–303, WorkspaceToolkitShell character actions | SingleCharacterSceneRuntime and LastSuccessfulPath PlayerPrefs; destroyed-shell continuation guards | Source-free guard regression present; real VRM file/swap blocked | P0 |
-| Tracking list / edit / enable / reconnect | Legacy RebuildNativeTrackingSources, ShowNativeTrackingDetails, SaveNativeTrackingDetails | U1 TrackingSettings: RebuildWorkspaceNativeTrackingSources, HandleWorkspaceNativeTrackingAction, RecoverWorkspaceTrackingSource | ITrackingRuntimeConfigurable and per-source PlayerPrefs | Code path identified; no physical disconnect/reconnect acceptance | P0 |
-| Material / shader overrides | Legacy material controls | U1 Materials: ApplyWorkspaceMaterialShader/Float, Load/Reload/UnloadWorkspaceShaderPackage | Current model/scene runtime; package files | Code path only; real model/material effect pending | P1 |
-| Appearance / expression / saved presets | Legacy appearance controls | U1 Appearance, AppearancePresets, Motion ApplyWorkspaceManualExpression | Scene/model runtime, per-model preset persistence | Code path only; model change and preset rollback unverified in real Player | P1 |
-| Motion / Motion Cue | Legacy motion controls | U1 Motion ApplyWorkspacePoseWeight; MotionCues ExecuteWorkspaceCue | Scene motion services and mixer | Code path only; device/model integration unverified | P1 |
-| Scene / environment | Legacy scene/environment controls | U1 Scenes ChangeWorkspaceSceneSuspension; Environment ApplyWorkspaceEnvironmentState | Scene runtime | Code path only; live scene result unverified | P1 |
-| Event rules | Legacy event controls | U1 EventRules SaveWorkspaceEventRules, ReloadWorkspaceEventRules | JSON event rule file and rule runtime | Code path only; persistence and recovery tests required | P1 |
-| Overlay / output / recovery | Legacy 401–403 | U1 native 401–403, fallback and Broadcast panel | Active overlay adapter and scene runtime | Code path only; OBS capture blocked | P1 |
-| Diagnostics / log | Legacy diagnostics controls | U1 RuntimeLog / diagnostics paging | Bounded log queue, metrics and export | Existing automated log stress check; verify manual export contents | P1 |
-| Workspace dock / tabs / layout | No equivalent OBS dock in legacy | WorkspaceToolkitShell / WorkspaceLayoutFile v2 | Panel-ID JSON, atomic manual+auto backups, v1 positional reader | Actual layout round-trip and corruption tests in P1WorkspaceLayoutValidation | P0 |
-| Search, shortcuts, focus | Legacy key/UI actions | U1 FeatureSearch including IME-composition guards | Transient selection and workspace prefs | Code path only; physical IME/focus blocked | P2 |
-| Independent Settings window | Legacy DesktopNativeSettingsWindow | U1 DesktopNativeSettingsWindow / non-native fallback | Win32/AppKit bridge, UI Toolkit fallback | Hosted native bridge and managed AppKit P/Invoke automated; physical GUI blocked | P1 |
+| Feature | Legacy | U1 | Runtime | Persistence | Status | Evidence | Risk |
+|---|---|---|---|---|---|---|---|
+| Reload saved runtime config | Native Settings 204 → `ReloadSavedConfiguration` | Native 204 → guarded action 206; fallback Reload config → 206 | `ApplicationRuntimeBootstrap.ReloadSavedConfiguration` | Versioned config file, backup, save suppression | Partial | `P1RendererCoreValidation` verifies bootstrap loads before runtime use, rejects unrecoverable primary/backup data without overwriting either, and keeps exit auto-save suppressed until explicit recovery save. Native/fallback click flow still needs hands-on acceptance. | P0 |
+| Save current runtime config | Native 205 → bootstrap save | Native 205 / fallback Save config | `ApplicationRuntimeBootstrap.SaveConfiguration` | `RuntimeConfigurationStore` JSON, backup generation and recovery | Partial | `P1RendererCoreValidation` invokes bootstrap save, checks backup and damaged-primary recovery, explicit repair save, and capture failure without stopping the scene. Native/fallback click path and real filesystem permission failures remain unverified. | P0 |
+| Render defaults | No legacy native action | Native 207 | `SingleCharacterSceneRuntime.ApplyRenderSettings` | Runtime config persistence on the normal bootstrap path | Intentional | Regression contract requires 207 to remain distinct from reload 204; applies scale 1, FPS 60, VSync off, retaining background preference. | P1 |
+| Render scale / FPS | Native actions 200/201 | Native 200/201 and fallback Apply | `SingleCharacterSceneRuntime` | Runtime render configuration | Partial | Source validates scale 0.5–2 and FPS 30–120 and reads back applied values; `P1WorkspaceLayoutValidation` maps Settings IDs 200–207 across legacy/U1 and verifies Win32/AppKit ID forwarding. Interactive cross-platform control behavior is not fully verified. | P1 |
+| VSync / background | Native actions 202/203 | Native 202/203 and fallback toggles | Render runtime and Unity background execution | Runtime render configuration | Partial | Source updates runtime state and reports it; real focus-loss/background behavior needs physical testing. | P1 |
+| VRM path / load / reload / unload / restore | Legacy model controls and last-successful-model restore | Native 300–303, Sources panel load/reload/unload/restore | `SingleCharacterSceneRuntime` async operations | Last successful path in PlayerPrefs | Partial | P1 regression guards destroyed-shell continuations and Windows startup smoke passes; actual VRM file load/swap remains unverified. | P0 |
+| Tracking list / edit / enable / reconnect | `RebuildNativeTrackingSources`, `ShowNativeTrackingDetails`, `SaveNativeTrackingDetails` | Native and Toolkit `WorkspaceToolkitShell.TrackingSettings` | Provider `ITrackingRuntimeControl` / `ITrackingRuntimeConfigurable` | Shared `VCR.TrackingInputs.*.v1` PlayerPrefs keys | Partial | Provider fixtures cover replacement, stale editor, failed Apply/recovery, retry and field schema contracts; actual devices and per-control interactions remain open. | P0 |
+| Materials / shader overrides | Legacy material controls | U1 Materials apply/load/reload/unload actions | Current model and scene runtime | Shader package files; live overrides | Partial | `P7ShaderPackageValidation` loads/unloads a temporary package, validates its material preset document, and checks shader/texture registry rollback after failed reload. Applying overrides to a loaded VRM and saving/reloading live overrides remain unverified. | P1 |
+| Appearance / expression / saved presets | Legacy appearance and expression controls | U1 Appearance, presets and manual expression actions | Model/scene expression services | Per-model `AppearanceUserPresetStore` profile | Partial | `P11AppearanceRuntimeValidation` exercises fixture outfit/accessory changes, user-preset JSON save/load/replacement/apply, and transition interruption/cleanup. Actual VRM expression binding and visual results remain unverified. | P1 |
+| Motion / Motion Cue | Legacy motion controls | U1 Motion pose weighting and cue execution | Scene motion services and mixer | Runtime state; cue persistence path requires execution verification | Partial | `P11ExternalMotionImportValidation` checks standalone `.anim` import, cue-marker sidecar resolution, and ownership/error cases. Playback against a loaded VRM and saved cue restore remain unverified. | P1 |
+| Scene / environment | Legacy scene/environment controls | U1 Scenes suspension and Environment actions | `SingleCharacterSceneRuntime` and `BasicEnvironmentRuntime` | `RuntimeConfigurationStore` stores environment state with scene/render/camera/light configuration and backup | Partial | `P6EnvironmentRuntimeValidation` and `P1RendererCoreValidation` exercise runtime state changes, scene apply/capture, and JSON save/reload including the updated environment state. Visual environment changes and operator interaction remain unverified. | P1 |
+| Event rules | Legacy event controls | U1 EventRules Save/Reload handlers | `EventRuntimeHost`, bounded `NormalizedEventHub`, and event-rule engine | JSON event-rule file via `EventRuntimeConfigurationStore` | Partial | `P1EventRulesPersistenceValidation` invokes the actual U1 Save/Reload handlers against the runtime host and JSON store, verifies first-click confirmation, confirmed rule/limit restoration, and corrupt-file preservation, then publishes a normalized event through the real hub and asserts processed/matched/emitted counts are each 1. Editing through actual U1 form controls and provider-origin event capture remain unverified. | P1 |
+| Overlay / output / recovery | Legacy actions 401–403 | U1 native actions 401–403, fallback and Broadcast panel | `SingleCharacterSceneRuntime` and overlay output adapter | Overlay fields in `RuntimeConfigurationStore`; backup and recovery path | Partial | `P1RendererCoreValidation` exercises runtime adapter apply/capture, transactional failure preservation, recovery, and config save/reload using a test adapter. Actual OBS transparent capture, desktop compositing, and device recovery remain unverified. | P1 |
+| Diagnostics / log | Legacy diagnostics controls | U1 RuntimeLog and diagnostics paging | Bounded log queue, metrics and export services | Diagnostic export artifact | Partial | Automated log stress exists; operator export contents and troubleshooting path need acceptance. | P1 |
+| Workspace docks / tabs / layout | No equivalent OBS dock in legacy | `WorkspaceToolkitShell` / `WorkspaceLayoutFile` v2 | Workspace panel catalog and layout file service | Panel-ID JSON, manual/automatic snapshots and backups; v1 positional migration | Partial | `P1WorkspaceLayoutValidation` exercises migration, backup, corruption, unknown/reordered/removed panel IDs; exact-SHA hosted Windows GUI also observed the attached workspace, free resize, maximize/minimize/restore and hidden-dock restoration. Physical rearrange/reopen and cross-device DPI behavior remain open. | P0 |
+| Search / shortcuts / focus | Legacy keyboard/UI actions | U1 FeatureSearch and IME composition guards | Workspace UI and focus controller | Search transient; workspace preferences in PlayerPrefs | Partial | Exact-SHA hosted Windows GUI verified OS-keyboard FeatureSearch result and dock/Inspector preference subcases. Korean IME composition, full focus order/traversal, and manual keyboard interaction remain unverified. | P2 |
+| Independent Settings window / fallback | Legacy `DesktopNativeSettingsWindow` | U1 Win32/AppKit Settings plus UI Toolkit fallback | Win32/AppKit bridge and shared runtime services | Window-local control IDs; settings use runtime service persistence | Partial | Repository checks validate action IDs and bridge contracts; hosted Windows GUI checks native frame and page navigation; exact-SHA macOS AppKit build/P/Invoke smoke passes. Full Save/Reload control flows, cross-platform operator acceptance and Korean IME remain unverified. | P1 |
 
-The inventory maps main feature families and concrete entry points, not every dynamic device-specific setting field. Treat any unexamined device control, error branch, or persisted key as OPEN, not Complete.
+The inventory maps the built-in feature families and dynamic fields. Third-party provider schemas, unlisted error branches, and physical device behavior remain OPEN until separately evidenced.
+
+## Dynamic tracking settings field parity
+
+Both legacy Native Settings and U1 consume the provider-owned `ITrackingRuntimeConfigurable.GetConfigurationSettings()` list and submit values through that provider's `TryApplyConfiguration()`. The saved field key is compatible: `VCR.TrackingInputs.Setting.v1.<registered ControlId>.<setting key>`. U1 displays live provider readback, while legacy uGUI prefers the saved value when opening its modal; this is an intentional recovery/editing difference, and U1 writes the saved value only after Apply succeeds.
+
+| Provider / field key | Meaning, default or hint | Provider validation and effect | Legacy ↔ U1 evidence |
+|---|---|---|---|
+| MediaPipe `device` | Unity camera device name; empty selects the first available camera | Trimmed then used as the selected webcam; alongside capture values it can restart an enabled camera | Both show the provider label/value and call the same provider Apply service. U1 fallback now shows placeholder and help text. |
+| MediaPipe `width` | Input width; hint 640 | Integer 160–7680 | Same provider schema and Apply validation in both generations. |
+| MediaPipe `height` | Input height; hint 480 | Integer 120–4320 | Same provider schema and Apply validation in both generations. |
+| MediaPipe `fps` | Camera frame rate; hint 30 | Integer 1–120 | Same provider schema and Apply validation in both generations. |
+| Ultraleap `tracking-mode` | Tracking space mode | Case-insensitive enum; Desktop or Screentop accepted, HMD rejected | Same provider schema and Apply validation; U1 uses live values and shows HelpText in fallback. |
+| Ultraleap `service-ip` | Tracking Service IPv4; default 127.0.0.1 | Blank normalizes to loopback; otherwise valid IPv4 required | Same provider schema, persistence key and Apply service. |
+| Ultraleap `service-port` | Tracking Service port; default 12345 | Integer 1–65535 | Same provider schema and Apply validation in both generations. |
+| Ultraleap `offset-x/y/z` | Local position offset in metres; default 0 | Each value must parse as a finite float | Same provider schema and Apply validation in both generations. |
+| Ultraleap `rotation-x/y/z` | Local Euler offset in degrees; default 0 | Each value must parse as a finite float | Same provider schema and Apply validation in both generations. |
+| ARKit `ios-ip` | iPhone/iPad sender IPv4; example 192.168.0.25 | Valid IPv4 required | Same provider schema and Apply service. U1 native Settings uses the same label/value edit; fallback shows provider guidance. |
+| ARKit `remote-port` | Sender port; default 49983 | Integer 1–65535 | Same provider schema, key and validation. |
+| ARKit `local-port` | Receiver port; default 49983 | Integer 1–65535 | Same provider schema, key and validation. |
+
+**Confirmed surface difference and fix:** legacy uGUI's tracking modal passes each provider's `Placeholder` to its InputField and renders `HelpText` beneath the field. The shared native Settings window on both legacy and U1 accepts only label/value, so neither native surface renders those two hints. U1 UI Toolkit fallback had omitted both. Commit `aa995ac9` now assigns `TextField.textEdition.placeholder`, hides it on focus, and renders HelpText as a wrapped secondary label. The P1 tracking schema regression checks both UI Toolkit hint paths. Exact-source Unity P0–P13, P1 generation/Windows Player, macOS AppKit/Player/native shutdown, and Repository push/PR validation passed on `aa995ac9`.
+
+U1 additionally rejects a null schema and schemas above 256 fields, permits a non-null empty schema, and filters blank/duplicate keys case-insensitively; the legacy native modal had no equivalent guards. Built-in MediaPipe, Ultraleap and ARKit schemas are non-null, contain 4/9/3 fields respectively, and use unique nonblank keys, so these guards do not remove any current built-in control. **Evidence boundary:** this is a source/provider-contract comparison, not proof of actual device readback, driver acceptance, camera restart, tracking output or physical UI layout. Those remain physical acceptance.
 
 ## Confirmed corrections and residual risks
 
@@ -62,6 +86,25 @@ The inventory maps main feature families and concrete entry points, not every dy
 | 12c9cfde / repository #44912038032 and #44912042597 | Push and PR repository validation | PASS |
 | 12c9cfde / Unity P0-P13 #44912038081 | P0–P13, P1 workspace generation, Windows Player build/startup/quit and informational GUI observation | PASS; initial second Unity invocation timed out, same-SHA failed-job retry completed successfully |
 | 12c9cfde / macOS P1 #44912038041 | AppKit arm64 build, nondevelopment Mono Player, managed native Settings startup/shutdown smoke | PASS |
+| aa995ac9 / repository #45708884339 and #45708890033 | Push and PR repository validation | PASS |
+| aa995ac9 / Unity P0–P13 #45708884356 | P0–P13, P1 workspace generation, Windows Player build/startup/quit and informational GUI observation | PASS |
+| aa995ac9 / macOS P1 #45708884291 | AppKit arm64 build, nondevelopment Mono Player, native startup/shutdown smoke | PASS |
+| d78aef3c / Unity P0–P13 #45904287800 | P0–P13 plus reordered v2 catalog and middle-panel removal regression, P1 workspace generation, Windows Player/GUI | PASS |
+| d78aef3c / macOS P1 #45904287820 | AppKit arm64 build, nondevelopment Mono Player, native startup/shutdown smoke | PASS |
+| 6c551e3a / repository #45908631418 and #45908637237 | Push and PR repository validation | PASS |
+| 6c551e3a / Unity P0–P13 #45908631310 | P0–P13 including Settings action 200–207 and Win32/AppKit control ID forwarding; P1 workspace/Windows Player/GUI | PASS |
+| 6c551e3a / macOS P1 #45908631388 | AppKit arm64 build, nondevelopment Mono Player, native startup/shutdown smoke | PASS |
+| 25eb224c / repository #45913416985 and #45913421684 | Push and PR repository validation | PASS |
+| 25eb224c / Unity P0–P13 #45913417023 | P0–P13 including EventRules store/host round-trip and corrupted-file preservation; P1 workspace/Windows Player/GUI | PASS |
+| 25eb224c / macOS P1 #45913417004 | AppKit arm64 build, nondevelopment Mono Player, native startup/shutdown smoke | PASS |
+| a563b172 / repository #45930508027 and #45930512764 | Push and PR repository validation | PASS |
+| a563b172 / Unity P0–P13 #45930508081 | P0–P13 including actual EventRules Save/Reload handlers and damaged-file preservation; P1 workspace/Windows Player/GUI | PASS |
+| a563b172 / macOS P1 #45930508131 | AppKit arm64 build, nondevelopment Mono Player, native startup/shutdown smoke | PASS |
+| 417936b2 / [Repository Push #45937256232](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45937256232), [Repository PR #45937259994](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45937259994) | Push and PR validation, including Settings control ID forwarding | PASS |
+| 417936b2 / [Unity P0–P13 #45937256115](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45937256115) | P0–P13 including EventRules persistence and normalized-event dispatch; P1 workspace, Windows Player build and startup/quit/config restore; hosted visible-window GUI observation | PASS; hosted log marks broader interactive acceptance unverified |
+| 417936b2 / [macOS P1 #45937256138](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45937256138) | AppKit arm64 package passed; Unity Player build produced no progress after Editor initialization and was cancelled at the 2h30 job limit; dependent native shutdown smoke skipped | CANCELLED BY MAXIMUM EXECUTION TIME; no assertion failure logged |
+| 417936b2 / [macOS P1 retry #45961053723](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45961053723) | AppKit arm64 build, actual nondevelopment Mono Player, exact-source artifact verification, native startup/shutdown and managed AppKit smoke | PASS |
+| 417936b2 / [Windows IL2CPP #45939202405](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45939202405) | Actual nondevelopment P1 IL2CPP Player build/package, startup/shutdown, config relaunch and native GUI/dock persistence | PASS |
 
 Other earlier CI successes remain valid for their own SHA only. Never claim a previous source revision proves the current fix.
 
@@ -427,10 +470,12 @@ A failed provider restore can stay in a 4–60-second retry delay even when anot
 - P0: real first/second-click behavior in native and fallback Settings, including close/reopen within 15 seconds, mixing Save/Reload, error/recovery and pending Inspector drafts.
 - P0: physical VRM swap and Tracking stop/reconnect, with output state correctness.
 - P1: complete field-by-field native Win32/AppKit/fallback comparison, including tracking dynamic fields and disabled/readback states.
-- P1: actual material, appearance, motion, scene, event-rule and output persistence/effect tests.
+- P1: actual material, appearance, motion, scene and output persistence/effect tests; exercise EventRules edits through the U1 form controls and provider-origin events.
 - P2: keyboard/IME/DPI/focus, OBS transparent capture at 720p60 and 1080p60, four-hour soak and proper quit.
 
 ## Physical acceptance status
+
+Windows webcam hardware run preparation: [`windows-webcam-physical-test.md`](windows-webcam-physical-test.md) downloads the successful source-bound IL2CPP artifact, launches the Player with fresh log evidence, records Windows camera inventory changes, and requires explicit operator results for camera On/Off, tracking response, recovery, and optional USB reconnect/VRM swap. The scripts are prepared; no webcam-hosted physical run has been performed or accepted yet.
 
 BLOCKED — Requires Physical Acceptance: Windows/macOS hands-on GUI; Korean IME compose/commit/delete/long text; actual VRM load/swap; camera/tracker connect, disconnect and reconnect; OBS transparent capture; 720p60/1080p60 measurements; four-hour soak and native quit.
 
