@@ -91,6 +91,8 @@ The source implementation has progressed through the P11 Application UI and P12 
 - [P12 status](docs/P12_STATUS.md)
 - [P13 status](docs/P13_STATUS.md)
 - [Alpha testing](docs/ALPHA_TESTING.md)
+- [EditMode tests](docs/EDITMODE_TESTS.md)
+- [Physical acceptance runbook](docs/PHYSICAL_ACCEPTANCE_RUNBOOK.md)
 - [Commercial readiness / release-blocking evidence plan](docs/COMMERCIAL_READINESS_PLAN.md)
 - [M3 distribution implementation and acceptance plan](docs/M3_DISTRIBUTION_PLAN.md)
 - [M3 Windows/macOS signed distribution operator handbook](docs/M3_DISTRIBUTION_OPERATIONS.md)

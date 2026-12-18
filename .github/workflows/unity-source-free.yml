@@ -115,6 +115,36 @@ jobs:
           sha256sum --check "$RUNNER_TEMP/unity-reproducibility.sha256"
           echo "P0-P13 Editor validation: PASS before P1 workspace generation for $GITHUB_SHA"
 
+      # EditMode regression tests are the repository's first NUnit layer.
+      # They run on every source-free validation trigger with a warm Unity
+      # Library; coverage instrumentation stays off for bounded runtime and
+      # can be enabled later as an explicit opt-in.
+      - name: Run EditMode regression tests (VCR.Tests.EditMode)
+        timeout-minutes: 25
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: unity
+          unityVersion: 6000.3.25f1
+          customImage: unityci/editor:6000.3.25f1-windows-mono-3
+          testMode: EditMode
+          coverageEnabled: false
+          artifactsPath: Builds/Validation/editmode-tests
+
+      - name: Archive EditMode test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcr-editmode-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            Builds/Validation/editmode-tests/
+            unity/Builds/Validation/editmode-tests/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Generate and validate P1 UI Toolkit workspace
         if: (github.ref == 'refs/heads/feature/obs-ui-u1-layout-contract-20261026' || github.ref == 'refs/heads/feature/u2-model-session-bootstrap-20261119' || github.ref == 'refs/heads/feature/u3-toolkit-only-retirement-20261119')
         # Unity can occasionally stall on its second batch-mode invocation.
