@@ -117,8 +117,14 @@ jobs:
 
       # EditMode regression tests are the repository's first NUnit layer.
       # They run on every source-free validation trigger with a warm Unity
-      # Library; coverage instrumentation stays off for bounded runtime and
-      # can be enabled later as an explicit opt-in.
+      # Library. coverageEnabled is intentionally left at its default (true):
+      # game-ci/unity-test-runner#347 shows `coverageEnabled: false` pushes
+      # --no-coverageEnabled, which the current game-ci/cli yargs setup
+      # (negation-prefix:false + strict) rejects as an unknown argument and
+      # exits before Unity starts. Revisit when that issue is resolved; if
+      # -enableCodeCoverage misbehaves on 6000.3 without the code-coverage
+      # package, prefer a pinned cliVersion or the in-batch TestRunner API
+      # over re-adding the broken input.
       - name: Run EditMode regression tests (VCR.Tests.EditMode)
         timeout-minutes: 25
         uses: game-ci/unity-test-runner@v4
@@ -131,7 +137,6 @@ jobs:
           unityVersion: 6000.3.25f1
           customImage: unityci/editor:6000.3.25f1-windows-mono-3
           testMode: EditMode
-          coverageEnabled: false
           artifactsPath: Builds/Validation/editmode-tests
 
       - name: Archive EditMode test evidence

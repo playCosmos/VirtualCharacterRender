@@ -37,10 +37,13 @@ interface shapes.
 `.github/workflows/unity-source-free.yml` runs `game-ci/unity-test-runner@v4`
 in EditMode after the P0–P13 source-free PASS and before P1 workspace
 generation, on every trigger of that workflow (pinned Unity 6000.3.25f1,
-Windows Mono image). Code coverage instrumentation is disabled for bounded
-runtime; enabling it later is an explicit opt-in change. Test results are
-archived as the `vcr-editmode-tests-<run>-<attempt>` artifact with a 30-day
-retention, matching the source-free evidence pattern.
+Windows Mono image). Code coverage stays at the action default because
+`coverageEnabled: false` is currently broken upstream
+(game-ci/unity-test-runner#347: the emitted `--no-coverageEnabled` argument
+is rejected by the strict game-ci/cli parser before Unity starts); revisit
+when that issue resolves. Test results are archived as the
+`vcr-editmode-tests-<run>-<attempt>` artifact with a 30-day retention,
+matching the source-free evidence pattern.
 
 A failing test fails the workflow before any Player build starts. Hosted test
 success is **S-level evidence only**: it never substitutes for native Player
