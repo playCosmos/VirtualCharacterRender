@@ -62,7 +62,14 @@ jobs:
           grep -Fx 'm_EditorVersion: 6000.3.25f1' unity/ProjectSettings/ProjectVersion.txt
           python tools/validate-unity-reproducibility.py
           python tools/validate-repository-structure.py --strict-reproducibility
-          sha256sum unity/Packages/packages-lock.json unity/ProjectSettings/ProjectSettings.asset > "$RUNNER_TEMP/project-inputs.sha256"
+          # Hash line-ending-normalized content. Windows runners may check out
+          # CRLF while Unity rewrites ProjectSettings.asset with LF, so raw byte
+          # hashes differ even when git reports the file clean (run 50717404467).
+          norm_hash() { tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1; }
+          { for f in unity/Packages/packages-lock.json \
+                     unity/ProjectSettings/ProjectSettings.asset; do
+              echo "$(norm_hash "$f")  $f"
+            done; } > "$RUNNER_TEMP/project-inputs.sha256"
           test ! -e unity/Library
           # Bootstrap scripts are authored with LF; git-bash on Windows needs
           # the same CRLF normalization the U3 IL2CPP lane applies.
@@ -111,16 +118,25 @@ jobs:
           set -euo pipefail
           # The diagnostic build applies the P0 project baseline inside Unity,
           # which can rewrite ProjectSettings.asset even when every value
-          # already matches the pin (observed on run 50709791070 variant A:
-          # "unity/ProjectSettings/ProjectSettings.asset: FAILED"). Restore it
-          # and then require unchanged pinned inputs — the same pattern the U3
-          # IL2CPP lane uses.
+          # already matches the pin. Restore it (U3 IL2CPP lane pattern), then
+          # require unchanged pinned inputs using line-ending-normalized hashes:
+          # raw byte comparison failed on run 50717404467 because git reports
+          # the CRLF->LF rewrite clean while sha256sum sees different bytes.
           if ! git diff --quiet -- unity/ProjectSettings/ProjectSettings.asset; then
             echo "Build modified ProjectSettings.asset; restoring the pinned baseline."
             git diff --stat -- unity/ProjectSettings/ProjectSettings.asset
             git restore --source=HEAD -- unity/ProjectSettings/ProjectSettings.asset
           fi
-          sha256sum --check "$RUNNER_TEMP/project-inputs.sha256"
+          norm_hash() { tr -d '\r' < "$1" | sha256sum | cut -d' ' -f1; }
+          drift=0
+          while read -r expected relpath; do
+            actual=$(norm_hash "$relpath")
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Pinned input changed during build: $relpath"
+              drift=1
+            fi
+          done < "$RUNNER_TEMP/project-inputs.sha256"
+          test "$drift" -eq 0
           folder="Builds/ExitComparison/$VARIANT"
           test -s "$folder/VirtualCharacterRender.exe"
           test -d "$folder/VirtualCharacterRender_Data"
