@@ -5,6 +5,8 @@
         "VCR.Runtime.Core",
         "VCR.Runtime.Application",
         "VCR.Runtime.Scene",
+        "VCR.Runtime.EventRuntime",
+        "VCR.Runtime.EventRuntime.Unity",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

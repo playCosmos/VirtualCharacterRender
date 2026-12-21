@@ -37,6 +37,9 @@ validation chain, native Player smokes and physical hardware acceptance.
 | `RuntimeConfigurationStoreTests` | Versioned config load/save round trip, corrupt primary/backup fail-closed recovery, future-version protection, repair-save clearing | M1 first-run and configuration recovery (#30) |
 | `ModelSessionControllerTests` | Remembered-VRM decision table, success-only persistence, explicit unload, CLI precedence, real file probing | U2 model session; VRM restore journeys (#30/#41) |
 | `LatestValueBufferTests` | Lock-free latest-value handoff under concurrent producers | Tracking pipeline frame-cost contract (ADR-0014) |
+| `EventRuntimeConfigurationStoreTests` | Event-rule persistence defaults, max-command clamping [1,256], corrupt/future/old-version fail-closed, bounds validated before disk write | U1 Events dock Save/Reload; rule-set bound contract (#30) |
+| `ModelLibraryStoreTests` | Explicit VRM catalog: absolute-path registration with real-file requirement, duplicate/full guards, backup rotation, manual-backup recovery boundary | U2 model library journeys (#41) |
+| `ModelSessionSnapshotStoreTests` | Operator checkpoint metadata, empty-profile vs interrupted-profile semantics, damaged/future-document abort gate, read-only backup preview, references never opened | U2 session checkpoints; evidence reviewability (#30/#41) |
 
 Extend this table in the same commit that adds a fixture. Prefer testing
 public runtime services with real temporary files and PlayerPrefs over mocks;
@@ -88,6 +91,9 @@ First green run: Unity P0-P13 validation [run 50298472066](https://github.com/pl
    documented `runSynchronously` semantics, which filter out multi-frame
    `[UnityTest]` / `[UnitySetUp]` scaffolding. If such tests are ever needed,
    switch `EditModeTestBatch` to an asynchronous pump mode in the same change.
+8. Do not use `Assert.Multiple`: the NUnit build resolved through this
+   repository's pinned lock graph does not provide it (compile error CS0117
+   observed on a local 6000.6.x open). Use sequential assertions instead.
 
 ## Running locally
 
