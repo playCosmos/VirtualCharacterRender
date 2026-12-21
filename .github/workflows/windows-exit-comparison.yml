@@ -109,6 +109,17 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
+          # The diagnostic build applies the P0 project baseline inside Unity,
+          # which can rewrite ProjectSettings.asset even when every value
+          # already matches the pin (observed on run 50709791070 variant A:
+          # "unity/ProjectSettings/ProjectSettings.asset: FAILED"). Restore it
+          # and then require unchanged pinned inputs — the same pattern the U3
+          # IL2CPP lane uses.
+          if ! git diff --quiet -- unity/ProjectSettings/ProjectSettings.asset; then
+            echo "Build modified ProjectSettings.asset; restoring the pinned baseline."
+            git diff --stat -- unity/ProjectSettings/ProjectSettings.asset
+            git restore --source=HEAD -- unity/ProjectSettings/ProjectSettings.asset
+          fi
           sha256sum --check "$RUNNER_TEMP/project-inputs.sha256"
           folder="Builds/ExitComparison/$VARIANT"
           test -s "$folder/VirtualCharacterRender.exe"
