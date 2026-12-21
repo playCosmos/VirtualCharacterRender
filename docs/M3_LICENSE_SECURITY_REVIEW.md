@@ -3,6 +3,11 @@
 **Current state: UNAPPROVED.** Inventory and source pin checks are automated,
 but this document is not an assertion that redistribution is permitted.
 
+Source-level evidence gathered per checklist row (license text locations,
+identified licenses, hashes, verified gaps) is recorded in
+[docs/validation/m3-license-source-review.md](validation/m3-license-source-review.md);
+it feeds the restricted ledger below without flipping any row to PASS.
+
 ## Reproducible source-level inventory
 
 ~~~bash

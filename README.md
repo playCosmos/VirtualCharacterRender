@@ -93,6 +93,9 @@ The source implementation has progressed through the P11 Application UI and P12 
 - [Alpha testing](docs/ALPHA_TESTING.md)
 - [EditMode tests](docs/EDITMODE_TESTS.md)
 - [Physical acceptance runbook](docs/PHYSICAL_ACCEPTANCE_RUNBOOK.md)
+- Source-level audits: [localization](docs/validation/localization-audit.md),
+  [keyboard accessibility](docs/validation/keyboard-accessibility-audit.md),
+  [M3 license evidence](docs/validation/m3-license-source-review.md)
 - [Commercial readiness / release-blocking evidence plan](docs/COMMERCIAL_READINESS_PLAN.md)
 - [M3 distribution implementation and acceptance plan](docs/M3_DISTRIBUTION_PLAN.md)
 - [M3 Windows/macOS signed distribution operator handbook](docs/M3_DISTRIBUTION_OPERATIONS.md)
