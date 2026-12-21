@@ -73,6 +73,8 @@ or physical hardware sessions (G/R).
 
 First green run: Unity P0-P13 validation [run 50298472066](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/50298472066) on source `7d541d74` — `editmode-tests.json` reports **34/34 passed, 0 failed, 0 skipped** on Unity 6000.3.25f1 (artifact `vcr-editmode-tests-50298472066-1`).
 
+Suite expansion record: [run 50702012435](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/50702012435) on source `4802e623` — **64/64 passed, 0 failed, 0 skipped** on Unity 6000.3.25f1 after adding the EventRuntimeConfigurationStore, ModelLibraryStore and ModelSessionSnapshotStore fixtures (30 new tests).
+
 ## Conventions
 
 1. One fixture per runtime contract; name files `<Contract>Tests.cs`.
