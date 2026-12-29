@@ -19,7 +19,7 @@ if (-not $gh) { throw 'GitHub CLI (gh) is required. Install it and run gh auth l
 & $gh.Source auth status
 if ($LASTEXITCODE -ne 0) { throw 'GitHub CLI is not authenticated for this repository.' }
 
-$runJson = & $gh.Source run view "$RunId" --json attempt,databaseId,headSha,conclusion,workflowName,status
+$runJson = & $gh.Source run view "$RunId" -R playCosmos/VirtualCharacterRender --json attempt,databaseId,headSha,conclusion,workflowName,status
 if ($LASTEXITCODE -ne 0) { throw "Could not read GitHub Actions run $RunId." }
 $run = $runJson | ConvertFrom-Json
 if ($run.databaseId -ne $RunId -or
@@ -56,26 +56,29 @@ New-Item -ItemType Directory -Path $parent -Force | Out-Null
 $stage = Join-Path $parent ('.vcr-download-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
-    & $gh.Source run download "$RunId" --name "$artifactName" --dir "$stage"
+    & $gh.Source run download "$RunId" -R playCosmos/VirtualCharacterRender --name "$artifactName" --dir "$stage"
     if ($LASTEXITCODE -ne 0) { throw "GitHub artifact download failed for '$artifactName'." }
 
+    $archives = @(Get-ChildItem -LiteralPath $stage -Filter windows.zip -File -Recurse)
+    if ($archives.Count -ne 1) { throw 'Expected exactly one windows.zip in the artifact.' }
+    $payload = $archives[0].DirectoryName
     $requiredFiles = @('windows.zip', 'windows.sha256', 'windows.source-sha', 'windows.payload-sha256.json')
     foreach ($name in $requiredFiles) {
-        if (-not (Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $payload $name) -PathType Leaf)) {
             throw "Downloaded artifact is missing required sidecar: $name"
         }
     }
-    $sidecarSha = (Get-Content -LiteralPath (Join-Path $stage 'windows.source-sha') -Raw).Trim()
+    $sidecarSha = (Get-Content -LiteralPath (Join-Path $payload 'windows.source-sha') -Raw).Trim()
     if ($sidecarSha -ine $ExpectedSourceSha) { throw 'Downloaded source-SHA sidecar does not match the expected commit.' }
-    $manifest = Get-Content -LiteralPath (Join-Path $stage 'windows.payload-sha256.json') -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath (Join-Path $payload 'windows.payload-sha256.json') -Raw | ConvertFrom-Json
     if ($manifest.sourceSha -ine $ExpectedSourceSha -or
         $manifest.format -ne 'vcr-p1-payload-sha256-v1' -or
         @($manifest.files).Count -le 0) {
         throw 'Downloaded payload manifest is not valid for the expected source SHA.'
     }
 
-    $zipHash = (Get-FileHash -LiteralPath (Join-Path $stage 'windows.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
-    $checksumLine = (Get-Content -LiteralPath (Join-Path $stage 'windows.sha256') -Raw).Trim()
+    $zipHash = (Get-FileHash -LiteralPath (Join-Path $payload 'windows.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumLine = (Get-Content -LiteralPath (Join-Path $payload 'windows.sha256') -Raw).Trim()
     $checksumMatch = [regex]::Match($checksumLine, '^([a-fA-F0-9]{64})\s+\*?windows\.zip$')
     if (-not $checksumMatch.Success -or
         $checksumMatch.Groups[1].Value.ToLowerInvariant() -ne $zipHash) {
@@ -98,19 +101,19 @@ try {
         physicalHumanAcceptance = $false
     }
     [System.IO.File]::WriteAllText(
-        (Join-Path $stage 'download-receipt.json'),
+        (Join-Path $payload 'download-receipt.json'),
         (ConvertTo-Json -InputObject $receipt -Depth 8) + [Environment]::NewLine,
         [System.Text.UTF8Encoding]::new($false))
 
     if (Test-Path -LiteralPath $destination) { throw 'Output directory was created during download; refusing overwrite.' }
-    Move-Item -LiteralPath $stage -Destination $destination
+    [IO.Directory]::Move($stage, $destination)
     Write-Host "Downloaded successful P1 IL2CPP artifact: $destination"
     Write-Host "Source: $ExpectedSourceSha"
     Write-Host "Artifact: $artifactName (id $($artifact.id))"
     Write-Host "ZIP SHA-256: $zipHash"
     Write-Host 'The archive content/source hash was checked; publisher identity and physical acceptance are not asserted.'
 } finally {
-    if (Test-Path -LiteralPath $stage) {
+    if ((Test-Path -LiteralPath $stage) -and (Split-Path -Parent (Resolve-Path -LiteralPath $stage).Path) -eq $parent) {
         Remove-Item -LiteralPath $stage -Recurse -Force
     }
 }

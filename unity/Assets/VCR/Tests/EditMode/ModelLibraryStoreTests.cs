@@ -129,6 +129,23 @@ namespace VCR.Tests.Application
         }
 
         [Test]
+        public void MovedModel_RemainsReviewableAndCanBeRegisteredAgain()
+        {
+            var store = NewStore();
+            var oldPath = ExistingVrm("before.vrm");
+            var moved = oldPath + ".moved.vrm";
+            Assert.That(store.TryAdd(oldPath, out _), Is.True);
+            File.Move(oldPath, moved);
+            Assert.That(store.TryRead(out var entries, out _), Is.True);
+            Assert.That(entries[0].Path, Is.EqualTo(Path.GetFullPath(oldPath)));
+            Assert.That(store.TryRemove(oldPath, out _), Is.True);
+            Assert.That(store.TryAdd(moved, out _), Is.True);
+            Assert.That(store.TryRead(out entries, out _), Is.True);
+            Assert.That(entries, Has.Length.EqualTo(1));
+            Assert.That(entries[0].Path, Is.EqualTo(Path.GetFullPath(moved)));
+        }
+
+        [Test]
         public void TryRemove_DropsCatalogEntryButKeepsModelBytes()
         {
             var store = NewStore();

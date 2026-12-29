@@ -50,6 +50,21 @@ namespace VCR.Tests.Application
             });
 
         [Test]
+        public void BlockedParent_PreservesBytesAndAllowsRetry()
+        {
+            var blocker = Path.Combine(_directory, "blocked");
+            File.WriteAllText(blocker, "keep");
+            var store = NewStore(Path.Combine("blocked", "config.json"));
+            Assert.That(store.TrySave(SceneRuntimeConfiguration.Default, out var error), Is.False);
+            Assert.That(error, Is.Not.Null.And.Not.Empty);
+            Assert.That(File.ReadAllText(blocker), Is.EqualTo("keep"));
+            File.Delete(blocker);
+            Directory.CreateDirectory(blocker);
+            Assert.That(store.TrySave(SceneRuntimeConfiguration.Default, out var retry), Is.True, retry);
+            Assert.That(store.TryLoad(out _, out _), Is.True);
+        }
+
+        [Test]
         public void Constructor_RejectsEmptyPath()
         {
             Assert.Throws<ArgumentException>(

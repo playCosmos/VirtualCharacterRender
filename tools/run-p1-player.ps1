@@ -7,7 +7,8 @@ param(
     [string]$PlayerDirectory = "",
     [string]$EvidenceDirectory = "",
     [string]$ManifestFile = "",
-    [string]$ExpectedSourceSha = ""
+    [string]$ExpectedSourceSha = "",
+    [switch]$RecordProcess
 )
 
 $ErrorActionPreference = "Stop"
@@ -118,7 +119,31 @@ if ($argsList.Count -gt 0) {
         if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
     })
 }
+if ($RecordProcess) {
+    if (-not $evidenceRoot) { throw 'Process recording requires an evidence directory.' }
+    $launchOptions.Wait = $false
+}
 $playerProcess = Start-Process @launchOptions
+if ($RecordProcess) {
+    $null = $playerProcess.Handle
+    $begin = $playerProcess.StartTime.ToUniversalTime()
+    $samples = Join-Path $evidenceRoot 'process.csv'
+    'utc,workingSetBytes,privateBytes,cpuSeconds' | Set-Content -LiteralPath $samples -Encoding ASCII
+    while (-not $playerProcess.HasExited) {
+        $playerProcess.Refresh()
+        try {
+            $row = [string]::Format([Globalization.CultureInfo]::InvariantCulture,
+                '{0:o},{1},{2},{3}', [DateTime]::UtcNow, $playerProcess.WorkingSet64,
+                $playerProcess.PrivateMemorySize64, $playerProcess.TotalProcessorTime.TotalSeconds)
+            Add-Content -LiteralPath $samples -Value $row -Encoding ASCII
+        } catch {
+            if (-not $playerProcess.HasExited) { Write-Warning $_.Exception.Message }
+        }
+        if ($playerProcess.WaitForExit(5000)) { break }
+    }
+    $playerProcess.WaitForExit()
+    $end = $playerProcess.ExitTime.ToUniversalTime()
+}
 $exitCode = $playerProcess.ExitCode
 
 # A prelaunch manifest check alone is not proof that the files remained
@@ -154,6 +179,9 @@ if ($evidenceRoot) {
         payloadFileCount = if ($manifestEvidence) { $manifestEvidence.fileCount } else { $null }
         playerLogSha256 = (Get-FileHash -LiteralPath $logPath -Algorithm SHA256).Hash
         playerLogBytes = (Get-Item -LiteralPath $logPath).Length
+        processStartedUtc = if ($RecordProcess) { $begin.ToString('o') } else { $null }
+        processEndedUtc = if ($RecordProcess) { $end.ToString('o') } else { $null }
+        processSeconds = if ($RecordProcess) { ($end - $begin).TotalSeconds } else { $null }
         exitCode = $exitCode
         utcRecordedAt = [DateTime]::UtcNow.ToString("o")
         physicalHumanAcceptance = $false

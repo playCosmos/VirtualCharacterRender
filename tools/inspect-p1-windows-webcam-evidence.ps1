@@ -29,6 +29,13 @@ $downloadReceiptPath = Join-Path $root 'download-receipt.json'
 $problems = New-Object 'System.Collections.Generic.List[string]'
 $starts = @()
 $rates = @()
+$validStarts = @()
+$trackingResultSamples = @()
+$cycles = 0
+$elapsed = 0
+$samples = @()
+$peakBytes = 0
+$zeroIntervals = 0
 $cleanups = @()
 $logHash = $null
 $launch = $null
@@ -43,11 +50,11 @@ try {
             throw "Required evidence file is missing: $path"
         }
     }
-    $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
-    $launch = Get-Content -LiteralPath $launchPath -Raw | ConvertFrom-Json
-    $downloadReceipt = Get-Content -LiteralPath $downloadReceiptPath -Raw | ConvertFrom-Json
+    $session = Get-Content -LiteralPath $sessionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $launch = Get-Content -LiteralPath $launchPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $downloadReceipt = Get-Content -LiteralPath $downloadReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $sourceSidecar = (Get-Content -LiteralPath (Join-Path $root 'windows.source-sha') -Raw).Trim()
-    $manifestCopy = Get-Content -LiteralPath (Join-Path $root 'windows.payload-sha256.json') -Raw | ConvertFrom-Json
+    $manifestCopy = Get-Content -LiteralPath (Join-Path $root 'windows.payload-sha256.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $checksumLine = (Get-Content -LiteralPath (Join-Path $root 'windows.sha256') -Raw).Trim()
     $checksumMatch = [regex]::Match($checksumLine, '^([a-fA-F0-9]{64})\s+\*?windows\.zip$')
     if ($session.schema -ne 'vcr-p1-windows-webcam-session-v1' -or
@@ -59,6 +66,11 @@ try {
         $launch.exitCode -ne 0 -or
         $session.playerExitCode -ne 0 -or
         $session.setupFailure -or
+        $session.physicalHumanAcceptance -isnot [bool] -or $session.physicalHumanAcceptance -or
+        $session.artifactArchiveSha256 -ine $downloadReceipt.archiveSha256 -or
+        $launch.payloadFileCount -ne @($manifestCopy.files).Count -or
+        $launch.payloadFileCount -ne $session.payloadFileCount -or
+        (Get-FileHash -LiteralPath (Join-Path $root 'windows.payload-sha256.json')).Hash -ine $launch.payloadManifestSha256 -or
         $downloadReceipt.schema -ne 'vcr-p1-windows-artifact-download-v1' -or
         $downloadReceipt.workflowName -ne 'U1 P1 Windows IL2CPP build and native smoke (manual)' -or
         $downloadReceipt.conclusion -ne 'success' -or
@@ -94,8 +106,16 @@ try {
         $problems.Add('Generic P1 Player lifecycle inspection failed: ' + $_.Exception.Message)
     }
 
+    $elapsed = ([DateTimeOffset]::Parse($launch.processEndedUtc) - [DateTimeOffset]::Parse($launch.processStartedUtc)).TotalSeconds
+    if ($elapsed -le 0 -or $elapsed -lt (3600 * $session.requestedSoakHours) -or
+        [Math]::Abs($elapsed - $launch.processSeconds) -gt 1) {
+        $problems.Add('Player duration is invalid or shorter than requested.')
+    }
+    $samples = @(Import-Csv -LiteralPath (Join-Path $root 'PlayerRun\process.csv'))
+    if (-not $samples.Count) { $problems.Add('Missing Player process samples.') }
+    $peakBytes = ($samples | Measure-Object -Property privateBytes -Maximum).Maximum
     $startMatches = @(Select-String -LiteralPath $logPath -Pattern `
-        "VCR MediaPipe started: device='(?<device>[^']*)', actual=(?<width>\d+)x(?<height>\d+)")
+        "VCR MediaPipe started: device='(?<device>.*)', actual=(?<width>\d+)x(?<height>\d+)")
     foreach ($match in $startMatches) {
         $starts += [pscustomobject]@{
             line = $match.LineNumber
@@ -105,7 +125,7 @@ try {
         }
     }
     $rateMatches = @(Select-String -LiteralPath $logPath -Pattern `
-        'VCR tracking/5s: face=(?<face>\d+), holistic=(?<holistic>\d+), faceState=(?<faceState>[^,]+), holisticState=(?<holisticState>[^,]+), faceDrops=(?<faceDrops>\d+), holisticDrops=(?<holisticDrops>\d+), readbackErrors=(?<readbackErrors>\d+)')
+        'VCR tracking/5s: face=(?<face>\d+), holistic=(?<holistic>\d+), faceState=(?<faceState>[^,]*), holisticState=(?<holisticState>[^,]*), faceDrops=(?<faceDrops>\d+), holisticDrops=(?<holisticDrops>\d+), readbackErrors=(?<readbackErrors>\d+)')
     foreach ($match in $rateMatches) {
         $groups = $match.Matches[0].Groups
         $rates += [pscustomobject]@{
@@ -127,13 +147,34 @@ try {
     if ($cleanups.Count -eq 0) { $problems.Add('Player.log contains no MediaPipe cleanup-completed marker.') }
 
     $expectedName = [string]$session.expectedUnityCameraName
-    if ($expectedName) {
-        $nameMatches = @($validStarts | Where-Object {
-            $_.device.IndexOf($expectedName, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        })
-        if ($nameMatches.Count -eq 0) {
-            $problems.Add("Runtime-selected camera name does not match expected device '$expectedName'.")
+    if ($session.requestedSoakHours -gt 0 -and $samples.Count -lt ($session.requestedSoakHours * 700)) {
+        $problems.Add('Soak process sampling has significant gaps.')
+    }
+    $zeroIntervals = $rates.Count - $trackingResultSamples.Count
+    $stops = @(Select-String -LiteralPath $logPath -SimpleMatch 'VCR MediaPipe cleanup step end: WebCamTexture stop')
+    $quit = Select-String -LiteralPath $logPath -SimpleMatch 'VCR exit: OnApplicationQuit finished' | Select-Object -Last 1
+    for ($i = 0; $i -lt $validStarts.Count; $i++) {
+        $start = $validStarts[$i]
+        $limit = if ($i + 1 -lt $validStarts.Count) { $validStarts[$i+1].line } else { [int]::MaxValue }
+        if ($start.line -ge $quit.LineNumber -or -not $expectedName -or $start.device -ine $expectedName.Trim()) {
+            $problems.Add("Unexpected Unity camera '$($start.device)' at line $($start.line).")
+            continue
         }
+        $stop = $stops | Where-Object { $_.LineNumber -gt $start.line -and $_.LineNumber -lt $limit } | Select-Object -First 1
+        if (-not $stop) { continue }
+        $complete = $cleanups | Where-Object { $_.LineNumber -gt $stop.LineNumber -and $_.LineNumber -lt $limit }
+        $positive = $trackingResultSamples | Where-Object { $_.line -gt $start.line -and $_.line -lt $stop.LineNumber }
+        if ($complete -and $positive) { $cycles++ }
+    }
+    if ($cycles -lt 2 -or $cycles -ne $validStarts.Count) {
+        $problems.Add('Require two or more complete camera start/result/stop/cleanup cycles. Allow 15 seconds per start.')
+    }
+    if ($session.requestedSoakHours -gt 0 -and
+        ($zeroIntervals -gt 0 -or $trackingResultSamples.Count -lt ($session.requestedSoakHours * 720))) {
+        $problems.Add('Insufficient positive five-second tracking samples for the requested soak or a zero-result interval occurred.')
+    }
+    if (Select-String -LiteralPath $logPath -Quiet -Pattern 'VCR: requested webcam .*was not found|MediaPipe frame submission failed|saved-Off safety .*failed|readbackErrors=[1-9]') {
+        $problems.Add('Camera fallback, frame submission, readback or safety stop error. Review Player.log.')
     }
     if ($launch.exitCode -ne 0) { $problems.Add('Unity Player did not exit with code 0.') }
 } catch {
@@ -177,7 +218,7 @@ if ($session -and $session.cameraInventoryBefore) {
     $expectedHash = [string]$session.expectedCameraInstanceIdSha256
     $expectedCameraSeenBefore = @($beforeDevices | Where-Object {
         ($expectedHash -and $_.instanceIdSha256 -eq $expectedHash) -or
-        ($expectedName -and [string]$_.friendlyName -eq $expectedName)
+        (-not $expectedHash -and $expectedName -and [string]$_.friendlyName -eq $expectedName)
     }).Count -gt 0
 }
 if ($session -and $session.cameraInventoryAfter) {
@@ -203,7 +244,12 @@ if ($session) {
     })
 }
 $sawDisconnect = @($disconnectEvents | Where-Object { $_.event -eq 'camera-disappeared' }).Count -gt 0
-$sawReturn = @($disconnectEvents | Where-Object { $_.event -eq 'camera-returned' }).Count -gt 0
+$sawReturn = $false
+$removed = $null
+foreach ($eventRecord in $disconnectEvents) {
+    if ($eventRecord.event -eq 'camera-disappeared') { $removed = $eventRecord.capturedAtUtc }
+    elseif ($removed -and $eventRecord.capturedAtUtc -gt $removed) { $sawReturn = $true }
+}
 if ($operator -and [string]$operator.usbDisconnectReconnect -eq 'pass' -and
     (-not $sawDisconnect -or -not $sawReturn)) {
     $problems.Add('USB reconnect was marked pass, but the selected Windows PnP device disappearance and return were not both observed.')
@@ -227,6 +273,14 @@ $inspection = [ordered]@{
     machineEvidenceComplete = $machineComplete
     genericPlayerLifecycleInspectionPassed = $genericInspectionPassed
     playerLogSha256 = $logHash
+    playerSeconds = $elapsed
+    peakPrivateBytes = $peakBytes
+    privateBytesChange = if ($samples.Count) { [long]$samples[-1].privateBytes - [long]$samples[0].privateBytes } else { $null }
+    observedDisconnectSeconds = $session.observedDisconnectSeconds
+    positiveSampleWindowSeconds = 5 * $trackingResultSamples.Count
+    completeCycles = $cycles
+    cameraStarts = $starts
+    zeroResultIntervals = $zeroIntervals
     webcamStartCount = $starts.Count
     validCameraResolutionCount = $validStarts.Count
     trackingRateSampleCount = $rates.Count

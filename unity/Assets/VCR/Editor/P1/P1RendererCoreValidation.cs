@@ -495,6 +495,9 @@ namespace VCR.Editor.P1
                     "empty initialized scene must be Ready",
                     failures);
 
+                ValidateModelInterruptions(scene, characterLoader, failures);
+                ValidateTrackingFreshness(failures);
+
                 var healthySceneStatusNotifications = 0;
                 Action<SceneRuntimeStatus>
                     throwingSceneStatusSubscriber =
@@ -1919,7 +1922,19 @@ namespace VCR.Editor.P1
                     failures);
 
                 var beforeShutdownOutputCount = outputAdapter.ShutdownCount;
-                scene.Shutdown();
+                void ShutdownOnLoad(SceneRuntimeStatus status)
+                {
+                    if (scene.State == SceneRuntimeState.LoadingCharacter) scene.Shutdown();
+                }
+                scene.StatusChanged += ShutdownOnLoad;
+                try
+                {
+                    var interrupted = scene.LoadCharacterAsync(
+                        Path.Combine(configurationTestDirectory, "missing-during-shutdown.vrm"));
+                    Expect(interrupted.IsCanceled && scene.State == SceneRuntimeState.Stopped,
+                        "shutdown during load must not allow a stale import error to overwrite Stopped", failures);
+                }
+                finally { scene.StatusChanged -= ShutdownOnLoad; }
 
                 Expect(
                     scene.State ==
@@ -2455,6 +2470,140 @@ namespace VCR.Editor.P1
                 "VCR P1 renderer core validation: FAIL\n" +
                 string.Join("\n", failures));
             return false;
+        }
+
+        private static void ValidateTrackingFreshness(List<string> failures)
+        {
+            // No native graph is started. Deliver a late callback to both disposed sources.
+            foreach (var source in new ITrackingSource[] {
+                new VCR.Runtime.Tracking.MediaPipe.MediaPipeFaceSource(new byte[] { 1 }),
+                new VCR.Runtime.Tracking.MediaPipe.MediaPipeHolisticSource(new byte[] { 1 }) })
+            {
+                source.Stop();
+                source.Dispose();
+                source.Dispose();
+                var type = source.GetType();
+                var callback = type.GetMethod("OnResult", BindingFlags.Instance | BindingFlags.NonPublic);
+                callback.Invoke(source, new object[] { null, null, 123L });
+                Expect(source.Health.State == TrackingSourceHealthState.Stopped &&
+                    !source.TryTakeLatest(out _) && (long)type.GetProperty("ResultCount").GetValue(source) == 0,
+                    "late callback after disposal must not publish a frame for " + source.SourceId, failures);
+            }
+            var resolver = new TrackingPresenceResolver(0, 0, 100);
+            var frame = new TrackingFrame(1, 1000, TrackingRegion.Face, 1f, true);
+            resolver.Reset(1000);
+            resolver.Update(1000, frame, true, null, false);
+            var boundary = resolver.Update(1100, frame, true, null, false);
+            var stalled = resolver.Update(1101, frame, true, null, false);
+            var repeated = resolver.Update(1200, frame, true, null, false);
+            var resumed = resolver.Update(1300,
+                new TrackingFrame(2, 1300, TrackingRegion.Face, 1f, true), true, null, false);
+            Expect(boundary.AnySourceAvailable && !stalled.AnySourceAvailable &&
+                stalled.HasEvent(TrackingPresenceEvents.TrackingSourceLost) &&
+                !repeated.HasEvent(TrackingPresenceEvents.TrackingSourceLost) &&
+                resumed.AnySourceAvailable && resumed.HasEvent(TrackingPresenceEvents.TrackingSourceRestored),
+                "stale frame must signal one loss and fresh input must restore tracking", failures);
+            resolver.Reset(1400);
+            Expect(!resolver.Snapshot.AnySourceAvailable && !resolver.Snapshot.SubjectEvidence,
+                "stopping tracking must clear previous subject evidence", failures);
+        }
+
+        private static void ValidateModelInterruptions(SingleCharacterSceneRuntime scene,
+            Vrm10CharacterLoader loader, List<string> failures)
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".vrm");
+            var previous = ModelSessionController.RememberedPath;
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var model = new GameObject("P1 inactive replacement sentinel");
+            model.SetActive(false);
+            var current = typeof(Vrm10CharacterLoader).GetProperty("Current");
+            var currentPath = typeof(Vrm10CharacterLoader).GetProperty("CurrentPath");
+            GameObject shellObject = null;
+            try
+            {
+                File.WriteAllBytes(path, Array.Empty<byte>());
+                // Empty files fail before import. A disabled component supplies identity only.
+                var sentinel = model.AddComponent<UniVRM10.Vrm10Instance>();
+                current.SetValue(loader, sentinel);
+                currentPath.SetValue(loader, path);
+                foreach (var reload in new[] { false, true })
+                {
+                    shellObject = new GameObject("P1 interrupted model operation");
+                    shellObject.SetActive(false);
+                    var shell = shellObject.AddComponent<WorkspaceToolkitShell>();
+                    var label = new Label("untouched");
+                    SetPrivateField(shell, "sceneRuntime", scene);
+                    SetPrivateField(shell, "_nativeModelPathOverride", path);
+                    SetPrivateField(shell, reload ? "_actionResult" : "_sourcesFeedback", label);
+                    void ReplaceShell(SceneRuntimeStatus status)
+                    {
+                        if (scene.State != SceneRuntimeState.LoadingCharacter) return;
+                        UnityEngine.Object.DestroyImmediate(shellObject);
+                        shellObject = new GameObject("P1 recreated shell");
+                        shellObject.SetActive(false);
+                        var replacement = shellObject.AddComponent<WorkspaceToolkitShell>();
+                        SetPrivateField(replacement, "sceneRuntime", scene);
+                        SetPrivateField(replacement, reload ? "_actionResult" : "_sourcesFeedback", label);
+                    }
+                    scene.StatusChanged += ReplaceShell;
+                    try
+                    {
+                        typeof(WorkspaceToolkitShell).GetMethod(
+                            reload ? "ReloadActiveCharacter" : "LoadModelFromPath", flags).Invoke(shell, null);
+                    }
+                    finally { scene.StatusChanged -= ReplaceShell; }
+                    Expect(shell == null && shellObject != null &&
+                        shellObject.GetComponent<WorkspaceToolkitShell>() != null &&
+                        label.text == "untouched" && scene.State == SceneRuntimeState.CharacterReady &&
+                        scene.CurrentCharacter == sentinel && scene.CurrentCharacterPath == path &&
+                        !string.IsNullOrEmpty(scene.Status.LastError) &&
+                        ModelSessionController.RememberedPath == previous,
+                        "failed load/reload must preserve prior model and leave recreated UI untouched", failures);
+                    UnityEngine.Object.DestroyImmediate(shellObject);
+                }
+
+                using (var cancel = new System.Threading.CancellationTokenSource())
+                {
+                    void CancelLoad(SceneRuntimeStatus status)
+                    {
+                        if (scene.State == SceneRuntimeState.LoadingCharacter) cancel.Cancel();
+                    }
+                    scene.StatusChanged += CancelLoad;
+                    try
+                    {
+                        var task = scene.ReloadCharacterAsync(cancel.Token);
+                        Expect(task.IsCanceled && scene.State == SceneRuntimeState.CharacterReady &&
+                            scene.CurrentCharacter == sentinel && string.IsNullOrEmpty(scene.Status.LastError),
+                            "cancel during reload must restore previous model state", failures);
+                    }
+                    finally { scene.StatusChanged -= CancelLoad; }
+                }
+                current.SetValue(loader, null);
+                currentPath.SetValue(loader, null);
+                scene.UnloadCharacter();
+                void SuspendLoad(SceneRuntimeStatus status)
+                {
+                    if (scene.State == SceneRuntimeState.LoadingCharacter) scene.Suspend();
+                }
+                scene.StatusChanged += SuspendLoad;
+                try
+                {
+                    var interrupted = scene.LoadCharacterAsync(path);
+                    Expect(interrupted.IsCanceled && scene.State == SceneRuntimeState.Suspended,
+                        "suspend during load must preempt file validation and late fault writes", failures);
+                }
+                finally { scene.StatusChanged -= SuspendLoad; }
+                Expect(scene.Resume() && scene.State == SceneRuntimeState.Ready,
+                    "interrupted empty scene must resume Ready", failures);
+            }
+            finally
+            {
+                current.SetValue(loader, null);
+                currentPath.SetValue(loader, null);
+                if (shellObject != null) UnityEngine.Object.DestroyImmediate(shellObject);
+                UnityEngine.Object.DestroyImmediate(model);
+                File.Delete(path);
+            }
         }
 
         private static void ValidateLifecycleFailureContainment(

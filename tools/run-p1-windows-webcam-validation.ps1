@@ -1,8 +1,9 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ArtifactDirectory,
     [Parameter(Mandatory = $true)][string]$ExpectedSourceSha,
-    [string]$ExpectedCameraName = "",
+    [string]$OfflinePlayer,
+    [Alias("CameraName")][string]$ExpectedCameraName = "",
     [string]$ExpectedUnityCameraName = "",
     [string]$EvidenceDirectory = "",
     [string]$PlayerCacheRoot = "",
@@ -67,15 +68,13 @@ function Get-WebcamInventory {
         $source = 'Win32_PnPEntity fallback'
     }
 
-    if ($source -eq 'Get-PnpDevice' -and $rows.Count -eq 0) {
-        $source = 'Win32_PnPEntity fallback'
-    }
     if ($source -eq 'Win32_PnPEntity fallback') {
         $devices = @(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction Stop | Where-Object {
             $_.PNPClass -in @('Camera', 'Image') -or
             $_.Name -match '(?i)camera|webcam|video capture|uvc'
         })
         foreach ($device in $devices) {
+            if ($device.Present -eq $false -or $device.ConfigManagerErrorCode -eq 45) { continue }
             $code = $device.ConfigManagerErrorCode
             $status = if ($null -eq $code -or $code -eq 0) { 'OK' } else { "Problem:$code" }
             $instance = [string]$device.PNPDeviceID
@@ -169,7 +168,8 @@ $operatorChecklist = [ordered]@{
     usbDisconnectReconnect = 'not-run'
     vrmLoadAndSwap = 'not-run'
 }
-$launchEvidencePassed = $false
+$downloadReceipt = $null
+$archiveHash = $null
 
 try {
     if ($InitialVrm) { $InitialVrm = (Resolve-Path -LiteralPath $InitialVrm -ErrorAction Stop).Path }
@@ -180,16 +180,21 @@ try {
     if ($Config) { $Config = (Resolve-Path -LiteralPath $Config -ErrorAction Stop).Path }
 
     $artifactInput = (Resolve-Path -LiteralPath $ArtifactDirectory -ErrorAction Stop).Path
-    $zipCandidates = @(Get-ChildItem -LiteralPath $artifactInput -Filter 'windows.zip' -File -Recurse |
-        Where-Object {
-            (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.sha256')) -and
-            (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.source-sha')) -and
-            (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.payload-sha256.json'))
-        })
-    if ($zipCandidates.Count -ne 1) {
-        throw "Expected one complete Windows IL2CPP artifact set below '$artifactInput'; found $($zipCandidates.Count)."
+    if ($OfflinePlayer) {
+        $artifactRoot = $artifactInput
+        $playerDirectory = (Resolve-Path -LiteralPath $OfflinePlayer).Path
+    } else {
+        $zipCandidates = @(Get-ChildItem -LiteralPath $artifactInput -Filter 'windows.zip' -File -Recurse |
+            Where-Object {
+                (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.sha256')) -and
+                (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.source-sha')) -and
+                (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'windows.payload-sha256.json'))
+            })
+        if ($zipCandidates.Count -ne 1) {
+            throw "Expected one complete Windows IL2CPP artifact set below '$artifactInput'; found $($zipCandidates.Count)."
+        }
+        $artifactRoot = $zipCandidates[0].Directory.FullName
     }
-    $artifactRoot = $zipCandidates[0].Directory.FullName
     $manifestPath = Join-Path $artifactRoot 'windows.payload-sha256.json'
     $artifactSource = (Get-Content -LiteralPath (Join-Path $artifactRoot 'windows.source-sha') -Raw).Trim()
     if ($artifactSource -ine $ExpectedSourceSha) {
@@ -212,6 +217,16 @@ try {
         throw 'Artifact download receipt is invalid or does not match the expected source.'
     }
 
+    $archiveHash = ((Get-Content -LiteralPath (Join-Path $artifactRoot 'windows.sha256') -Raw).Trim() -split '\s+')[0]
+    if ($archiveHash -notmatch '^[a-f0-9]{64}$' -or $archiveHash -ne $downloadReceipt.archiveSha256) {
+        throw 'Archive digest differs from the receipt.'
+    }
+    if (-not $OfflinePlayer -and (Get-FileHash -LiteralPath $zipCandidates[0].FullName).Hash -ne $archiveHash) {
+        throw 'Downloaded ZIP does not match receipt.'
+    }
+    if ($OfflinePlayer -and (Get-FileHash -LiteralPath $manifestPath).Hash -ne $downloadReceipt.manifestSha256) {
+        throw 'Offline manifest mismatch.'
+    }
     $cameraBefore = Get-WebcamInventory
     Write-JsonFile (Join-Path $evidenceRoot 'camera-inventory-before.json') $cameraBefore
     $availableCameras = @($cameraBefore.devices)
@@ -237,7 +252,7 @@ try {
             Write-Host ("[{0}] {1} ({2}, {3})" -f $index, $availableCameras[$index].friendlyName,
                 $availableCameras[$index].class, $availableCameras[$index].status)
         }
-        $chosen = Read-Host 'Enter the index of the webcam to validate'
+        $chosen = Read-Host '카메라 번호 선택'
         $chosenIndex = -1
         if (-not [int]::TryParse($chosen, [ref]$chosenIndex) -or
             $chosenIndex -lt 0 -or $chosenIndex -ge $availableCameras.Count) {
@@ -249,32 +264,34 @@ try {
         throw "Selected camera '$($selectedCamera.friendlyName)' reports Windows status '$($selectedCamera.status)'. Resolve Device Manager errors before the Player test."
     }
 
-    if (-not $PlayerCacheRoot) {
-        $PlayerCacheRoot = Join-Path $env:LOCALAPPDATA 'VirtualCharacterRender\P1Players'
-    }
-    $playerCacheRootFull = [System.IO.Path]::GetFullPath($PlayerCacheRoot)
-    $playerDirectory = Join-Path $playerCacheRootFull $ExpectedSourceSha
-    New-Item -ItemType Directory -Path $playerCacheRootFull -Force | Out-Null
+    if (-not $OfflinePlayer) {
+        if (-not $PlayerCacheRoot) {
+            $PlayerCacheRoot = Join-Path $env:LOCALAPPDATA 'VirtualCharacterRender\P1Players'
+        }
+        $playerCacheRootFull = [System.IO.Path]::GetFullPath($PlayerCacheRoot)
+        $playerDirectory = Join-Path $playerCacheRootFull $ExpectedSourceSha
+        New-Item -ItemType Directory -Path $playerCacheRootFull -Force | Out-Null
 
-    $python = Get-Command py.exe -ErrorAction SilentlyContinue
-    $pythonPrefix = @('-3')
-    if (-not $python) {
-        $python = Get-Command python.exe -ErrorAction SilentlyContinue
-        $pythonPrefix = @()
-    }
-    if (-not $python) { throw 'Python 3 was not found. Install Python 3 or the Windows py launcher.' }
+        $python = Get-Command py.exe -ErrorAction SilentlyContinue
+        $pythonPrefix = @('-3')
+        if (-not $python) {
+            $python = Get-Command python.exe -ErrorAction SilentlyContinue
+            $pythonPrefix = @()
+        }
+        if (-not $python) { throw 'Python 3 was not found. Install Python 3 or the Windows py launcher.' }
 
-    $archiveVerifier = Join-Path $PSScriptRoot 'verify-p1-il2cpp-archive.py'
-    $archiveArgs = @($pythonPrefix) + @($archiveVerifier, '--artifact-dir', $artifactRoot, '--source', $ExpectedSourceSha)
-    & $python.Source @archiveArgs
-    if ($LASTEXITCODE -ne 0) { throw "IL2CPP archive verification failed with exit code $LASTEXITCODE." }
+        $archiveVerifier = Join-Path $PSScriptRoot 'verify-p1-il2cpp-archive.py'
+        $archiveArgs = @($pythonPrefix) + @($archiveVerifier, '--artifact-dir', $artifactRoot, '--source', $ExpectedSourceSha)
+        & $python.Source @archiveArgs
+        if ($LASTEXITCODE -ne 0) { throw "IL2CPP archive verification failed with exit code $LASTEXITCODE." }
 
-    if (-not (Test-Path -LiteralPath $playerDirectory)) {
-        $prepareScript = Join-Path $PSScriptRoot 'prepare-p1-physical-player.py'
-        $prepareArgs = @($pythonPrefix) + @($prepareScript, '--artifact-dir', $artifactRoot,
-            '--source', $ExpectedSourceSha, '--output', $playerDirectory)
-        & $python.Source @prepareArgs
-        if ($LASTEXITCODE -ne 0) { throw "Verified Player extraction failed with exit code $LASTEXITCODE." }
+        if (-not (Test-Path -LiteralPath $playerDirectory)) {
+            $prepareScript = Join-Path $PSScriptRoot 'prepare-p1-physical-player.py'
+            $prepareArgs = @($pythonPrefix) + @($prepareScript, '--artifact-dir', $artifactRoot,
+                '--source', $ExpectedSourceSha, '--output', $playerDirectory)
+            & $python.Source @prepareArgs
+            if ($LASTEXITCODE -ne 0) { throw "Verified Player extraction failed with exit code $LASTEXITCODE." }
+        }
     }
     $payloadVerifier = Join-Path $PSScriptRoot 'verify-p1-player-payload.ps1'
     $manifestEvidence = & $payloadVerifier -PlayerDirectory $playerDirectory `
@@ -287,35 +304,43 @@ try {
     Copy-Item -LiteralPath $downloadReceiptPath -Destination $evidenceRoot
 
     Write-Host ''
-    Write-Host 'Physical webcam test sequence:'
-    Write-Host '1. In Tracking, add or open MediaPipe Webcam, select the intended camera, and enable it.'
-    Write-Host '2. Keep a face/body in view; move to confirm live tracking. Then turn the source Off.'
-    Write-Host '3. Turn it On again. If this is a USB camera, disconnect for at least 10 seconds, reconnect, and use Recover if needed.'
-    Write-Host '4. Close the Player normally after the checks. Do not let the script infer pass from log cleanliness alone.'
+    Write-Host '웹캠 실기 검증 순서'
+    Write-Host '1. Tracking에서 MediaPipe Webcam을 추가하고 선택한 카메라를 켜세요.'
+    Write-Host '2. 15초 이상 움직이며 반응을 확인하고 Off 후 카메라 사용 표시가 꺼지는지 확인하세요.'
+    Write-Host '3. 다시 켜고 15초 이상 확인하세요. USB는 분리 후 DISAPPEARED 표시를 기다리고 같은 포트에 연결하세요. Recover 후 15초 이상 확인하세요.'
+    Write-Host '4. 검증을 마치면 창을 정상 종료하고 이 창에서 답변하세요. 빈 답변은 미실시입니다.'
     if ($SoakHours -gt 0) {
         Write-Host ("5. Keep the Player open for at least {0} hours for this soak run." -f $SoakHours)
     }
+    Write-Host "선택한 카메라  $($selectedCamera.friendlyName)"
+    if (-not $ExpectedUnityCameraName) {
+        $ExpectedUnityCameraName = Read-Host 'Unity 장치명이 다르면 입력하세요. 같으면 Enter'
+        if (-not $ExpectedUnityCameraName) { $ExpectedUnityCameraName = $selectedCamera.friendlyName }
+    }
+    if ($ReplacementVrm) { Write-Host "교체할 모델  $ReplacementVrm" }
     if ($ExpectedUnityCameraName) {
         Write-Host "Expected Unity WebCamTexture device label: $ExpectedUnityCameraName"
     }
     Write-Host ("Evidence will be stored at: {0}" -f $evidenceRoot)
     Write-Host ("Evidence collection started UTC: {0}" -f $startedAtUtc)
-    [void](Read-Host 'Press Enter to start the interactive Unity Player')
+    [void](Read-Host 'Enter를 누르면 Player가 실행됩니다')
 
     $launcher = Join-Path $PSScriptRoot 'run-p1-player.ps1'
     $psExe = (Get-Command powershell.exe -ErrorAction Stop).Source
-    $childCommand = "& $(ConvertTo-PowerShellLiteral $launcher) -Mode IL2CPP " +
+    $childCommand = "& $(ConvertTo-PowerShellLiteral $launcher) -Mode IL2CPP -RecordProcess " +
         "-PlayerDirectory $(ConvertTo-PowerShellLiteral $playerDirectory) " +
         "-EvidenceDirectory $(ConvertTo-PowerShellLiteral $playerRunDirectory) " +
         "-ManifestFile $(ConvertTo-PowerShellLiteral $manifestPath) " +
         "-ExpectedSourceSha $(ConvertTo-PowerShellLiteral $ExpectedSourceSha)"
     if ($InitialVrm) { $childCommand += " -Vrm $(ConvertTo-PowerShellLiteral $InitialVrm)" }
     if ($Config) { $childCommand += " -Config $(ConvertTo-PowerShellLiteral $Config)" }
+    $childCommand += '; exit $LASTEXITCODE'
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCommand))
     $child = Start-Process -FilePath $psExe `
         -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encodedCommand) `
-        -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -NoNewWindow -PassThru
-    $playerSessionStartedAtUtc = [DateTime]::UtcNow
+        -WorkingDirectory (Split-Path -Parent $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $evidenceRoot "launcher.txt") -RedirectStandardError (Join-Path $evidenceRoot "launcher-errors.txt")
+
+    $null = $child.Handle
     Write-Host 'Player started. Keep this PowerShell window open; PnP camera removal/return will be reported below.'
 
     $targetHash = [string]$selectedCamera.instanceIdSha256
@@ -327,6 +352,8 @@ try {
         presentCameraCount = $cameraBefore.devices.Count
         event = 'baseline'
     })
+    $disconnectedAt = $null
+    $absentSeconds = 0.0
     while (-not $child.HasExited) {
         try {
             $snapshot = Get-WebcamInventory
@@ -338,6 +365,11 @@ try {
                     presentCameraCount = $snapshot.devices.Count
                     event = if ($present) { 'camera-returned' } else { 'camera-disappeared' }
                 })
+                if (-not $present) { $disconnectedAt = [DateTimeOffset]::Parse($snapshot.capturedAtUtc) }
+                elseif ($disconnectedAt) {
+                    $absentSeconds += ([DateTimeOffset]::Parse($snapshot.capturedAtUtc) - $disconnectedAt).TotalSeconds
+                    Write-Host ("장치 미감지 시간 {0:N1}초" -f ([DateTimeOffset]::Parse($snapshot.capturedAtUtc) - $disconnectedAt).TotalSeconds)
+                }
                 $presenceText = if ($present) { 'RETURNED' } else { 'DISAPPEARED' }
                 Write-Host ("{0}: selected PnP camera '{1}' at {2}" -f
                     $presenceText, $targetName, $snapshot.capturedAtUtc) -ForegroundColor Yellow
@@ -346,32 +378,32 @@ try {
         } catch {
             $queryErrors.Add($_.Exception.Message)
         }
-        Start-Sleep -Seconds $CameraPollSeconds
+        if ($child.WaitForExit($CameraPollSeconds * 1000)) { break }
         $child.Refresh()
     }
     $child.WaitForExit()
-    $playerSessionEndedAtUtc = [DateTime]::UtcNow
+
     $playerExitCode = $child.ExitCode
     Write-Host "Player process ended with exit code $playerExitCode."
-    if ($SoakHours -gt 0 -and
-        $playerSessionEndedAtUtc -lt $playerSessionStartedAtUtc.AddHours($SoakHours)) {
-        throw ("Player exited before the requested {0}-hour soak completed." -f $SoakHours)
-    }
+    $processRecord = Get-Content -LiteralPath (Join-Path $playerRunDirectory 'launch-evidence.json') -Raw | ConvertFrom-Json
+    $playerSessionStartedAtUtc = [DateTimeOffset]::Parse($processRecord.processStartedUtc).UtcDateTime
+    $playerSessionEndedAtUtc = [DateTimeOffset]::Parse($processRecord.processEndedUtc).UtcDateTime
     $cameraAfter = Get-WebcamInventory
     Write-JsonFile (Join-Path $evidenceRoot 'camera-inventory-after.json') $cameraAfter
     Write-JsonFile (Join-Path $evidenceRoot 'camera-presence-events.json') @($timeline.ToArray())
 
-    $operatorChecklist.cameraPrivacyPermission = Read-OperatorResult 'Windows desktop camera privacy permission allowed?'
-    $operatorChecklist.mediaPipeSourceHealthy = Read-OperatorResult 'Did MediaPipe Webcam show Healthy with the intended camera?'
-    $operatorChecklist.faceOrBodyTrackingResponded = Read-OperatorResult 'Did tracking respond to face/body movement in frame?'
-    $operatorChecklist.disablingReleasedCamera = Read-OperatorResult 'When disabled, did status turn Off/Stopped and did the camera release?'
-    $operatorChecklist.reenableRecovered = Read-OperatorResult 'Did re-enable recover capture without restarting the Player?'
+    Write-Host '성공 pass / 실패 fail / 미실시 Enter'
+    $operatorChecklist.cameraPrivacyPermission = Read-OperatorResult '카메라 권한을 허용했나요?'
+    $operatorChecklist.mediaPipeSourceHealthy = Read-OperatorResult '선택한 장치에서 Healthy 표시를 확인했나요?'
+    $operatorChecklist.faceOrBodyTrackingResponded = Read-OperatorResult '얼굴 또는 몸 움직임에 반응했나요?'
+    $operatorChecklist.disablingReleasedCamera = Read-OperatorResult 'Off 표시와 카메라 사용 해제를 확인했나요?'
+    $operatorChecklist.reenableRecoveredWithoutRestart = Read-OperatorResult 'Player 재시작 없이 다시 켜졌나요?'
     $operatorChecklist.usbDisconnectReconnect = Read-OperatorResult `
-        'Did unplug/replug plus recovery work? Use not-applicable for a fixed internal webcam.' -AllowNotApplicable
+        'USB 재연결 후 복구됐나요? 내장 카메라는 na 입력' -AllowNotApplicable
     if ($InitialVrm -or $ReplacementVrm) {
-        $operatorChecklist.vrmLoadAndSwap = Read-OperatorResult 'Did the provided VRM load and replacement work through the UI?'
+        $operatorChecklist.vrmLoadAndSwap = Read-OperatorResult '요청한 모델 로드 및 교체에 성공했나요?'
     }
-    $operatorChecklist.notes = Read-Host 'Optional test notes (leave blank if none)'
+    $operatorChecklist.notes = Read-Host '추가 메모 (선택)'
 } catch {
     $failure = $_.Exception.Message
 }
@@ -398,16 +430,9 @@ $session = [ordered]@{
     expectedCameraName = if ($selectedCamera) { $selectedCamera.friendlyName } else { $ExpectedCameraName }
     expectedUnityCameraName = $ExpectedUnityCameraName
     expectedCameraInstanceIdSha256 = if ($selectedCamera) { $selectedCamera.instanceIdSha256 } else { $null }
-    artifactRunId = if (Test-Path -LiteralPath (Join-Path $evidenceRoot 'download-receipt.json')) {
-        (Get-Content -LiteralPath (Join-Path $evidenceRoot 'download-receipt.json') -Raw | ConvertFrom-Json).runId
-    } else { $null }
-    artifactName = if (Test-Path -LiteralPath (Join-Path $evidenceRoot 'download-receipt.json')) {
-        (Get-Content -LiteralPath (Join-Path $evidenceRoot 'download-receipt.json') -Raw | ConvertFrom-Json).artifactName
-    } else { $null }
-    artifactArchiveSha256 = if ($artifactRoot -and (Test-Path (Join-Path $artifactRoot 'windows.zip'))) {
-        (Get-FileHash -LiteralPath (Join-Path $artifactRoot 'windows.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
-    } else { $null }
-    artifactDirectory = if ($artifactRoot) { [System.IO.Path]::GetFullPath($artifactRoot) } else { $null }
+    artifactRunId = $downloadReceipt.runId
+    artifactName = $downloadReceipt.artifactName
+    artifactArchiveSha256 = $archiveHash
     payloadManifestSha256 = if ($manifestEvidence) { $manifestEvidence.manifestSha256 } else { $null }
     payloadFileCount = if ($manifestEvidence) { $manifestEvidence.fileCount } else { $null }
     capturedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -420,6 +445,7 @@ $session = [ordered]@{
     launchEvidencePresent = ($null -ne $launchRecord)
     cameraInventoryBefore = if ($cameraBefore) { $cameraBefore } else { $null }
     cameraInventoryAfter = $cameraAfter
+    observedDisconnectSeconds = $absentSeconds
     cameraPresenceEvents = @($timeline.ToArray())
     inventoryQueryErrors = @($queryErrors.ToArray())
     operatorChecklist = $operatorChecklist
@@ -445,15 +471,15 @@ $screenshotIndex = @(
 )
 Write-JsonFile (Join-Path $evidenceRoot 'screenshot-index.json') $screenshotIndex
 
-if ($failure) {
-    Write-Error "Webcam validation did not complete: $failure. Evidence: $evidenceRoot"
-    exit 1
-}
+if ($failure) { Write-Warning $failure }
 
 $inspector = Join-Path $PSScriptRoot 'inspect-p1-windows-webcam-evidence.ps1'
 $inspection = & $inspector -EvidenceDirectory $evidenceRoot `
     -ExpectedSourceSha $ExpectedSourceSha -ReportOnly
 $inspection | Format-List
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($evidenceRoot, "$evidenceRoot.zip")
+Write-Host "결과 압축 파일  $evidenceRoot.zip"
 Write-Host "Webcam evidence directory: $evidenceRoot"
 Write-Host 'physicalHumanAcceptance remains false; reviewer sign-off is separate.'
 if (-not $inspection.machineEvidenceComplete -or

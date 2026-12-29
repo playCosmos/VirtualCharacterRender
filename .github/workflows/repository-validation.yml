@@ -36,6 +36,10 @@ jobs:
         shell: powershell
         run: .\\tools\\test-p1-player-launch.ps1
 
+      - name: Exercise offline webcam evidence with a synthetic Player
+        shell: powershell
+        run: .\tools\test-p1-webcam-kit.ps1
+
   macos-p1-launcher:
     name: Validate P1 macOS native launcher contract
     # Scope this macOS-hosted job to U1 development, not every repository PR.

@@ -69,25 +69,11 @@ gh workflow run u1-p1-macos-native.yml --ref feature/u3-toolkit-only-retirement-
 
 Follow `docs/validation/windows-webcam-physical-test.md` end to end. Summary:
 
-1. On the webcam PC, check out this branch and confirm the kit scripts exist:
-   `tools/get-p1-windows-il2cpp-artifact.ps1`,
-   `tools/run-p1-windows-webcam-validation.ps1`,
-   `tools/inspect-p1-windows-webcam-evidence.ps1`.
-2. Authenticate GitHub CLI (`gh auth login`) for artifact download.
-3. Download the exact-source IL2CPP artifact with the run ID and expected
-   source SHA recorded in section 0; the helper verifies ZIP checksum, payload
-   manifest and source identity. Do not reuse a stale SHA with a new artifact.
-   When running on the PC that already holds the verified local copy
-   (`D:\Workspace\VCR-Artifacts\u1-p1-windows-il2cpp\p1-il2cpp-artifacts`,
-   run `50244602581`, source `f533edab…`), point the harness at that directory
-   instead of re-downloading; its sidecars carry the same provenance.
-4. Run `tools/run-p1-windows-webcam-validation.ps1` (pass `-CameraName` when
-   several cameras exist). Requirements: Windows camera privacy permission for
-   desktop apps, no other app holding the camera, one test participant in view,
-   an optional replacement VRM for swap testing.
-5. Run `tools/inspect-p1-windows-webcam-evidence.ps1` and review the evidence
-   directory. The harness never sets `physicalHumanAcceptance`; a reviewer
-   assesses the run separately.
+Prepare the portable ZIP on the build PC using the [webcam guide](validation/windows-webcam-physical-test.md).
+The raw CI archive does not include a kit receipt. Extract the kit on
+the webcam PC and open 시작하기.cmd. Use -ExpectedCameraName for scripted
+device selection. Review the session ZIP before sharing. Record the actual
+Player SHA separately from the tools revision.
 
 Additional Windows physical items not covered by the webcam kit (from the U1
 manual checklist): real mouse-drag edge resize, minimize/maximize/restore,

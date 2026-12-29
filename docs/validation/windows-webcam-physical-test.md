@@ -1,16 +1,34 @@
-# Windows webcam physical validation
+# Windows 웹캠 실기 검증
 
-This procedure runs the source-bound, nondevelopment U1 P1 Windows IL2CPP Player on the Windows PC with the webcam. The scripts collect inventory, binary, Player.log, webcam start/result/cleanup and operator-entered evidence. They never set `physicalHumanAcceptance` to true; a reviewer must assess the run separately.
+## 웹캠 PC
 
-## Tested Player
+Windows x64의 쓰기 가능한 짧은 경로에 전달받은 ZIP 전체를 푼 뒤
+시작하기.cmd를 더블클릭합니다. 기본 검사는 Enter, 4시간 검사는 4를 선택합니다.
+[한글 안내](../../tools/webcam-guide-ko.txt)를 참고하세요. Git, Unity Editor,
+Python, GitHub 계정과 인터넷은 웹캠 PC에서 필요하지 않습니다.
 
-- Repository: `playCosmos/VirtualCharacterRender`
-- Source SHA: `417936b2a004c45c72c4138523e50660f971c9ae`
-- Successful Windows IL2CPP Actions run: [45939202405](https://github.com/playCosmos/VirtualCharacterRender/actions/runs/45939202405)
-- Artifact name: `u1-p1-windows-il2cpp-45939202405-1`
-- Expected artifact files: `windows.zip`, `windows.sha256`, `windows.source-sha`, `windows.payload-sha256.json`
+결과는 Evidence 하위의 회차별 폴더와 ZIP입니다. 중단 시 원본 폴더를 보존하세요.
+PlayerRun/process.csv는 5초 간격의 메모리와 누적 CPU 사용 시간입니다.
+webcam-inspection.json은 실제 Player 실행 시간, 두 번 이상의 시작·결과·정리,
+장치명, USB 분리·복귀 순서, 추적 결과 0건 구간과 체크리스트를 검사합니다.
+5초 단위 양수 결과 수는 관측치이며 프레임 연속성이나 얼굴 인식 성공을 보증하지 않습니다.
+실제 사용 승인과 OBS 성능 검증은 별도로 진행합니다.
 
-The artifact is retained by GitHub Actions for a limited time. If it expires, select a later successful U1 P1 Windows IL2CPP run and use that run's exact SHA, run ID and artifact attempt number. Do not reuse the SHA from this page for a different artifact.
+## 빌드 PC에서 ZIP 생성
+
+Python 3.11 이상과 인증된 gh를 사용합니다. 기존 보관본의 예시는 아래와 같습니다.
+새 Player는 해당 실행 번호와 전체 소스 SHA를 함께 바꿉니다.
+
+~~~powershell
+python tools/package-p1-webcam.py D:/Workspace/VCR-Artifacts/u1-p1-windows-il2cpp D:/VCR-Kit.zip 50244602581 f533edabab9663f96d8d28d3a9d78eb4ad034374
+~~~
+
+Actions 성공 기록과 빌드 로그의 ZIP SHA-256, 원본 파일 목록과 각 파일을 검사합니다.
+Unity의 두 배포 제외용 백업 디렉터리를 제외하고 동일한 런타임 바이트로
+별도 목록을 작성합니다. 원본 목록 해시와 제외 디렉터리는 download-receipt.json에 있습니다.
+보관본 f533edab은 후속 VRM 취소 처리 수정 이전 빌드입니다.
+
+## 온라인 개발 환경에서 원본을 직접 검사하는 대안
 
 ## Requirements on the webcam PC
 
@@ -28,7 +46,7 @@ Keep the camera connected directly to the test PC. Close other applications that
 On the webcam PC, clone the pushed PR branch (or update an existing checkout to it):
 
 ```powershell
-git clone --branch feature/obs-ui-u1-layout-contract-20261026 --single-branch `
+git clone --branch feature/u3-toolkit-only-retirement-20261119 --single-branch `
   https://github.com/playCosmos/VirtualCharacterRender.git VCR-U1
 Set-Location .\VCR-U1
 ```
@@ -54,12 +72,12 @@ Open PowerShell in the checkout directory and authenticate if needed:
 gh auth login
 ```
 
-Download the artifact. By default, it is saved in a new, SHA-named folder under `%LOCALAPPDATA%\VirtualCharacterRender\P1Artifacts`:
+The historical example requires an unexpired artifact. Use a new successful run and its SHA if expired. Download the artifact. By default, it is saved in a new, SHA-named folder under `%LOCALAPPDATA%\VirtualCharacterRender\P1Artifacts`:
 
 ```powershell
 .\tools\get-p1-windows-il2cpp-artifact.ps1 `
-  -RunId 45939202405 `
-  -ExpectedSourceSha 417936b2a004c45c72c4138523e50660f971c9ae
+  -RunId 50244602581 `
+  -ExpectedSourceSha f533edabab9663f96d8d28d3a9d78eb4ad034374
 ```
 
 The helper checks the run workflow/conclusion/head SHA, selects the matching run-attempt artifact, and verifies the ZIP checksum and manifest source SHA. It does not claim publisher authenticity. Do not overwrite the verified ZIP or sidecars.
@@ -70,8 +88,8 @@ First open **Device Manager → Cameras** and note the webcam's friendly name. R
 
 ```powershell
 .\tools\run-p1-windows-webcam-validation.ps1 `
-  -ArtifactDirectory "$env:LOCALAPPDATA\VirtualCharacterRender\P1Artifacts\417936b2a004c45c72c4138523e50660f971c9ae\45939202405" `
-  -ExpectedSourceSha 417936b2a004c45c72c4138523e50660f971c9ae `
+  -ArtifactDirectory "$env:LOCALAPPDATA\VirtualCharacterRender\P1Artifacts\f533edabab9663f96d8d28d3a9d78eb4ad034374\50244602581" `
+  -ExpectedSourceSha f533edabab9663f96d8d28d3a9d78eb4ad034374 `
   -ExpectedCameraName "Logitech BRIO"
 ```
 
@@ -81,8 +99,8 @@ Optional VRM test inputs (supply both paths for a model-swap check):
 
 ```powershell
 .\tools\run-p1-windows-webcam-validation.ps1 `
-  -ArtifactDirectory "$env:LOCALAPPDATA\VirtualCharacterRender\P1Artifacts\417936b2a004c45c72c4138523e50660f971c9ae\45939202405" `
-  -ExpectedSourceSha 417936b2a004c45c72c4138523e50660f971c9ae `
+  -ArtifactDirectory "$env:LOCALAPPDATA\VirtualCharacterRender\P1Artifacts\f533edabab9663f96d8d28d3a9d78eb4ad034374\50244602581" `
+  -ExpectedSourceSha f533edabab9663f96d8d28d3a9d78eb4ad034374 `
   -InitialVrm "D:\TestAssets\avatar-a.vrm" `
   -ReplacementVrm "D:\TestAssets\avatar-b.vrm"
 ```
@@ -115,7 +133,7 @@ The output folder contains:
 
 - `camera-inventory-before.json`, `camera-inventory-after.json`: Windows PnP/CIM snapshots; PnP instance IDs are hashed.
 - `camera-presence-events.json`: detected device disappearance/return while the Player was open.
-- Source SHA/checksum/manifest and `download-receipt.json`: the downloaded artifact sidecars and run metadata. The large `windows.zip` remains in the separate artifact directory named in `webcam-session.json` to avoid copying it into the evidence bundle.
+- Source SHA/checksum/manifest and `download-receipt.json`: the downloaded artifact sidecars and run metadata. The large `windows.zip` remains in the separate artifact directory on the build PC to avoid copying it into the evidence bundle.
 - `PlayerRun/Player.log` and `PlayerRun/launch-evidence.json`: runtime output and source-bound launch receipt.
 - `webcam-session.json`: selected device, run outcome and operator responses.
 - `webcam-inspection.json`: machine evidence and missing/failed checklist fields.
@@ -126,7 +144,7 @@ To re-inspect a folder later without launching the Player:
 ```powershell
 .\tools\inspect-p1-windows-webcam-evidence.ps1 `
   -EvidenceDirectory "$env:LOCALAPPDATA\VirtualCharacterRender\P1-Webcam-Evidence\<timestamp>" `
-  -ExpectedSourceSha 417936b2a004c45c72c4138523e50660f971c9ae
+  -ExpectedSourceSha f533edabab9663f96d8d28d3a9d78eb4ad034374
 ```
 
 Use `-ReportOnly` to emit an inspection report while preserving an incomplete/failing status without throwing. Do not edit original evidence files after collection; create a redacted copy separately if logs contain usernames or other local paths.

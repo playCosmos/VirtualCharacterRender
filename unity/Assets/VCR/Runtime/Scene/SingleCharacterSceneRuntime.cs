@@ -320,15 +320,23 @@ namespace VCR.Runtime.Scene
 
             try
             {
+                // StatusChanged subscribers can suspend/unload or cancel before import.
+                operationToken.ThrowIfCancellationRequested();
                 var loaded = await characterLoader.LoadAsync(
                     path,
                     operationToken);
 
-                if (generation != _operationGeneration ||
-                    operationToken.IsCancellationRequested)
+                if (generation != _operationGeneration)
+                    return null;
+                // UniVRM's wrapper can translate cancellation into a null result.
+                // Restore the prior state only while this operation still owns it.
+                if (operationToken.IsCancellationRequested && loaded == null)
                 {
+                    RestoreStateAfterCancelledCharacterLoad(generation);
                     return null;
                 }
+                if (!ReferenceEquals(operation, _operationCancellation))
+                    return null;
 
                 if (loaded == null)
                 {
@@ -350,7 +358,8 @@ namespace VCR.Runtime.Scene
             }
             catch (Exception exception)
             {
-                if (generation == _operationGeneration)
+                if (generation == _operationGeneration &&
+                    ReferenceEquals(operation, _operationCancellation))
                 {
                     _lastError = exception.Message;
                     SetState(
