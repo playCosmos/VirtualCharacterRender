@@ -53,3 +53,5 @@ ADR files record consequential technical decisions and their reasoning.
 | [0028](0028-ifacialmocap-arkit-udp-transport.md) | iFacialMocap/FaceMotion3D UDP as first ARKit compatibility transport | Accepted |
 | [0029](0029-precompiled-runtime-shader-assets.md) | Runtime custom shaders use precompiled shader assets | Accepted |
 | [0030](0030-2d-backend-adapter-boundary.md) | Backend-neutral 2D presentation extension boundary | Accepted |
+| [0031](0031-first-release-model-format-scope.md) | First commercial release model-format scope — VRM only, FBX deferred | Proposed |
+| [0032](0032-first-release-update-and-telemetry-policy.md) | First-release update and telemetry policy — manual updates, zero telemetry | Proposed |
